@@ -197,9 +197,9 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
     : null;
 
   return (
-    <aside className="w-[52px] shrink-0 bg-[#131722] border-r border-[#2a2e39] flex flex-col items-center justify-between py-2 select-none z-20">
+    <aside className="w-[46px] shrink-0 bg-[#000000] border-r border-[#24262b] flex flex-col items-center justify-between py-2 select-none z-20">
       {/* Main Grouped Tool Slots */}
-      <div className="flex flex-col items-center gap-1 w-full px-1.5">
+      <div className="flex flex-col items-center gap-1 w-full px-1">
         {TOOL_GROUPS.map((group) => {
           const currentToolId =
             group.items.find((i) => i.id === activeTool)?.id ??
@@ -218,17 +218,17 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
                 type="button"
                 onClick={() => onSelectTool(currentToolId)}
                 title={`${meta.label}${meta.shortcut ? ` (${meta.shortcut})` : ''}`}
-                className={`w-full h-9 rounded flex items-center justify-center transition-colors ${
+                className={`w-full h-8 rounded flex items-center justify-center transition-colors ${
                   isActive
                     ? isLong
                       ? 'bg-[#089981]/20 text-[#089981]'
                       : isShort
                         ? 'bg-[#f23645]/20 text-[#f23645]'
-                        : 'bg-[#2962ff]/20 text-[#2962ff]'
-                    : 'text-[#d1d4dc]/80 hover:text-white hover:bg-[#2a2e39]'
+                        : 'bg-[#22252c] text-white'
+                    : 'text-[#d1d4dc]/80 hover:text-white hover:bg-[#1a1c22]'
                 }`}
               >
-                <Icon className="w-[18px] h-[18px]" />
+                <Icon className="w-[17px] h-[17px]" />
               </button>
 
               {hasFlyout && (
@@ -265,7 +265,7 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
       </div>
 
       {/* Bottom Utility Rail */}
-      <div className="flex flex-col items-center gap-1 w-full px-1.5 pt-2 border-t border-[#2a2e39]">
+      <div className="flex flex-col items-center gap-1 w-full px-1 pt-2 border-t border-[#24262b]">
         <button
           type="button"
           onClick={onToggleMagnet}
@@ -360,8 +360,8 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
       {flyout && openFlyoutGroup && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          style={{ left: 54, top: Math.max(44, flyout.top - 4) }}
-          className="fixed z-50 w-56 bg-[#1e222d] border border-[#2a2e39] rounded-md shadow-2xl py-1 text-xs"
+          style={{ left: 48, top: Math.max(44, flyout.top - 4) }}
+          className="fixed z-50 w-56 bg-[#14161c] border border-[#26282e] rounded-md shadow-2xl py-1 text-xs"
         >
           {openFlyoutGroup.items.map((item) => {
             const Icon = item.icon;

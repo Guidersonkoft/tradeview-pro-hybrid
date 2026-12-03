@@ -25,6 +25,7 @@ import {
   Play,
   RotateCcw,
   Scissors,
+  Settings,
   StepForward,
   Trash2,
   X,
@@ -294,6 +295,7 @@ export const CustomChartEngine = forwardRef<
     null
   );
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [livePriceY, setLivePriceY] = useState<number | null>(null);
 
   // Bar Replay State
   const [replayPhase, setReplayPhase] = useState<ReplayPhase>('off');
@@ -366,10 +368,37 @@ export const CustomChartEngine = forwardRef<
   const onCrosshairTimeRef = useRef(onCrosshairTimeChange);
   onCrosshairTimeRef.current = onCrosshairTimeChange;
 
+  const syncLivePriceCoordinate = useCallback(() => {
+    const series = mainSeriesRef.current;
+    const container = chartContainerRef.current;
+    const list = candlesRef.current;
+    const last = list[list.length - 1];
+    if (!series || !container || !last) {
+      setLivePriceY(null);
+      return;
+    }
+    const rawY = series.priceToCoordinate(last.close);
+    if (rawY === null || !Number.isFinite(rawY)) {
+      setLivePriceY(null);
+      return;
+    }
+    const maxH = Math.max(40, container.clientHeight - 38);
+    if (rawY < 18 || rawY > maxH) {
+      setLivePriceY(null);
+      return;
+    }
+    setLivePriceY(Math.round(rawY));
+  }, []);
+
+  const syncLivePriceCoordRef = useRef(syncLivePriceCoordinate);
+  syncLivePriceCoordRef.current = syncLivePriceCoordinate;
+
   useEffect(() => {
     setCountdown(formatCountdown(TIMEFRAME_SECONDS[panel.timeframe]));
+    syncLivePriceCoordRef.current();
     const id = window.setInterval(() => {
       setCountdown(formatCountdown(TIMEFRAME_SECONDS[panel.timeframe]));
+      syncLivePriceCoordRef.current();
     }, 1000);
     return () => window.clearInterval(id);
   }, [panel.timeframe]);
@@ -450,7 +479,9 @@ export const CustomChartEngine = forwardRef<
           '1M': 140,
           '3M': 200,
           '6M': 250,
+          YTD: 270,
           '1Y': 295,
+          '5Y': 300,
         };
         const count = barsByPreset[preset];
         const total = list.length;
@@ -1208,6 +1239,11 @@ export const CustomChartEngine = forwardRef<
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
 
+    const onRangeOrTimeSync = () => {
+      syncLivePriceCoordRef.current();
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeOrTimeSync);
+
     const resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
@@ -1217,6 +1253,7 @@ export const CustomChartEngine = forwardRef<
           width: Math.floor(width),
           height: Math.floor(height),
         });
+        window.requestAnimationFrame(() => syncLivePriceCoordRef.current());
       }
     });
     resizeObserver.observe(container);
@@ -1226,6 +1263,7 @@ export const CustomChartEngine = forwardRef<
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
       resizeObserver.disconnect();
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeOrTimeSync);
       chart.unsubscribeCrosshairMove(handleCrosshairMove);
       chart.unsubscribeClick(handleClick);
       priceLinesRef.current = [];
@@ -1276,6 +1314,9 @@ export const CustomChartEngine = forwardRef<
     };
 
     const app = appearanceRef.current;
+    const isLightInit = isLightHexColor(app.backgroundColor);
+    const priceLineColor = isLightInit ? '#475569' : '#787b86';
+    const hideNativeLastValue = app.showCountdown && replayPhaseRef.current === 'off' && !showMultiPaneControls;
     let nextSeries: ISeriesApi<SeriesType>;
     if (chartStyle === 'hollow') {
       nextSeries = chart.addCandlestickSeries({
@@ -1287,6 +1328,11 @@ export const CustomChartEngine = forwardRef<
         wickVisible: app.drawWick,
         wickUpColor: app.wickUpColor,
         wickDownColor: app.wickDownColor,
+        priceLineVisible: true,
+        priceLineStyle: LineStyle.Dotted,
+        priceLineWidth: 1,
+        priceLineColor,
+        lastValueVisible: !hideNativeLastValue,
         priceFormat,
       });
     } else if (chartStyle === 'bars') {
@@ -1294,12 +1340,22 @@ export const CustomChartEngine = forwardRef<
         upColor: app.upColor,
         downColor: app.downColor,
         thinBars: false,
+        priceLineVisible: true,
+        priceLineStyle: LineStyle.Dotted,
+        priceLineWidth: 1,
+        priceLineColor,
+        lastValueVisible: !hideNativeLastValue,
         priceFormat,
       });
     } else if (chartStyle === 'line') {
       nextSeries = chart.addLineSeries({
         color: '#2962ff',
         lineWidth: 2,
+        priceLineVisible: true,
+        priceLineStyle: LineStyle.Dotted,
+        priceLineWidth: 1,
+        priceLineColor,
+        lastValueVisible: !hideNativeLastValue,
         priceFormat,
       });
     } else if (chartStyle === 'area') {
@@ -1308,6 +1364,11 @@ export const CustomChartEngine = forwardRef<
         topColor: 'rgba(41, 98, 255, 0.32)',
         bottomColor: 'rgba(41, 98, 255, 0.02)',
         lineWidth: 2,
+        priceLineVisible: true,
+        priceLineStyle: LineStyle.Dotted,
+        priceLineWidth: 1,
+        priceLineColor,
+        lastValueVisible: !hideNativeLastValue,
         priceFormat,
       });
     } else {
@@ -1320,6 +1381,11 @@ export const CustomChartEngine = forwardRef<
         wickVisible: app.drawWick,
         wickUpColor: app.wickUpColor,
         wickDownColor: app.wickDownColor,
+        priceLineVisible: true,
+        priceLineStyle: LineStyle.Dotted,
+        priceLineWidth: 1,
+        priceLineColor,
+        lastValueVisible: !hideNativeLastValue,
         priceFormat,
       });
     }
@@ -1329,11 +1395,13 @@ export const CustomChartEngine = forwardRef<
 
     if (candlesRef.current.length > 0) {
       populateMainSeriesData(nextSeries, chartStyle, candlesRef.current);
+      window.requestAnimationFrame(() => syncLivePriceCoordRef.current());
     }
   }, [
     chartStyle,
     asset.decimals,
     asset.tickSize,
+    showMultiPaneControls,
     populateMainSeriesData,
   ]);
 
@@ -1396,6 +1464,13 @@ export const CustomChartEngine = forwardRef<
     });
 
     if (mainSeriesRef.current) {
+      const priceLineColor = isLight ? '#475569' : '#787b86';
+      const showCustomAxisBadge =
+        appearance.showCountdown &&
+        replayPhase === 'off' &&
+        livePriceY !== null &&
+        !showMultiPaneControls;
+
       if (chartStyle === 'hollow') {
         mainSeriesRef.current.applyOptions({
           upColor: 'transparent',
@@ -1406,11 +1481,19 @@ export const CustomChartEngine = forwardRef<
           wickVisible: appearance.drawWick,
           wickUpColor: appearance.wickUpColor,
           wickDownColor: appearance.wickDownColor,
+          priceLineVisible: true,
+          priceLineStyle: LineStyle.Dotted,
+          priceLineColor,
+          lastValueVisible: !showCustomAxisBadge,
         });
       } else if (chartStyle === 'bars') {
         mainSeriesRef.current.applyOptions({
           upColor: appearance.upColor,
           downColor: appearance.downColor,
+          priceLineVisible: true,
+          priceLineStyle: LineStyle.Dotted,
+          priceLineColor,
+          lastValueVisible: !showCustomAxisBadge,
         });
       } else if (chartStyle === 'candles' || chartStyle === 'heikin_ashi') {
         mainSeriesRef.current.applyOptions({
@@ -1422,6 +1505,17 @@ export const CustomChartEngine = forwardRef<
           wickVisible: appearance.drawWick,
           wickUpColor: appearance.wickUpColor,
           wickDownColor: appearance.wickDownColor,
+          priceLineVisible: true,
+          priceLineStyle: LineStyle.Dotted,
+          priceLineColor,
+          lastValueVisible: !showCustomAxisBadge,
+        });
+      } else {
+        mainSeriesRef.current.applyOptions({
+          priceLineVisible: true,
+          priceLineStyle: LineStyle.Dotted,
+          priceLineColor,
+          lastValueVisible: !showCustomAxisBadge,
         });
       }
     }
@@ -1465,6 +1559,9 @@ export const CustomChartEngine = forwardRef<
     priceScaleMode,
     autoScale,
     compareSymbols.length,
+    livePriceY,
+    replayPhase,
+    showMultiPaneControls,
   ]);
 
   // 3. Load historical data + subscribe to real-time updates
@@ -1566,6 +1663,7 @@ export const CustomChartEngine = forwardRef<
       chartStyle,
       displayedCandles
     );
+    window.requestAnimationFrame(() => syncLivePriceCoordRef.current());
   }, [displayedCandles, chartStyle, populateMainSeriesData]);
 
   // Sync Compare Symbols (SMT Divergence)
@@ -2255,6 +2353,22 @@ export const CustomChartEngine = forwardRef<
   const sellPrice = spotPrice - spread / 2;
   const buyPrice = spotPrice + spread / 2;
   const isLightCanvas = isLightHexColor(appearance.backgroundColor);
+  const quoteUnit =
+    asset.category === 'metal' ||
+    asset.category === 'index' ||
+    asset.category === 'futures' ||
+    asset.category === 'etf' ||
+    asset.category === 'crypto' ||
+    asset.shortName.endsWith('USD')
+      ? 'USD'
+      : asset.shortName.length >= 6
+        ? asset.shortName.slice(-3)
+        : 'USD';
+  const showAxisCountdownBadge =
+    appearance.showCountdown &&
+    replayPhase === 'off' &&
+    livePriceY !== null &&
+    !showMultiPaneControls;
   const canvasSurfaceStyle: React.CSSProperties =
     appearance.bgType === 'gradient'
       ? {
@@ -2269,7 +2383,7 @@ export const CustomChartEngine = forwardRef<
       className={`flex flex-col h-full w-full overflow-hidden border transition-colors ${
         showMultiPaneControls && isActive
           ? 'border-[#2962ff]/70'
-          : 'border-[#2a2e39]'
+          : 'border-[#24262b]'
       }`}
     >
       {/* Main Chart Surface */}
@@ -2278,6 +2392,49 @@ export const CustomChartEngine = forwardRef<
         className="relative flex-1 min-h-0 w-full"
       >
         <div ref={chartContainerRef} className="h-full w-full" />
+
+        {/* TradingView-style Right-Axis Quote Currency Pill */}
+        <div
+          className={`absolute top-1.5 right-1.5 z-10 pointer-events-none px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wide border ${
+            isLightCanvas
+              ? 'bg-white/90 text-[#131722] border-slate-300 shadow-sm'
+              : 'bg-[#16181d]/90 text-[#d1d4dc] border-[#2a2d35]'
+          }`}
+        >
+          {quoteUnit}
+        </div>
+
+        {/* TradingView-style Right-Axis Live Price + Countdown Badge */}
+        {showAxisCountdownBadge && livePriceY !== null && (
+          <div
+            style={{ top: livePriceY }}
+            className="absolute right-0 -translate-y-1/2 z-20 pointer-events-none flex items-start shadow-md"
+          >
+            <span className="bg-[#131722] text-white text-[9px] font-bold px-1.5 py-[2px] rounded-l border-r border-white/15 leading-tight tracking-wide">
+              {asset.shortName}
+            </span>
+            <div className="min-w-[66px] bg-[#131722] text-white px-1.5 py-[2px] text-right font-mono tabular-nums leading-tight">
+              <div className="text-[11px] font-semibold">
+                {formatPrice(spotPrice, asset.decimals)}
+              </div>
+              <div className="text-[10px] text-[#cbd5e1]">{countdown}</div>
+            </div>
+          </div>
+        )}
+
+        {/* TradingView-style Bottom-Right Price Scale Corner Gear */}
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          title="Configurações do Gráfico & Cores"
+          className={`absolute bottom-1 right-2.5 z-20 w-5 h-5 rounded flex items-center justify-center transition-colors ${
+            isLightCanvas
+              ? 'text-[#475569] hover:text-[#131722] hover:bg-slate-200/80'
+              : 'text-[#787b86] hover:text-white hover:bg-[#22252c]'
+          }`}
+        >
+          <Settings className="w-3.5 h-3.5" />
+        </button>
 
         {/* TradingView-style Transparent Top-Left Floating Legend + Buy/Sell Buttons */}
         <div className="absolute top-2 left-3 right-16 md:right-[410px] pointer-events-none flex flex-col gap-1.5 z-10">
@@ -2348,18 +2505,32 @@ export const CustomChartEngine = forwardRef<
                         : 'text-[#d1d4dc] drop-shadow'
                     }`}
                   >
-                    {asset.displayName} · {panel.timeframe} · {asset.exchange}
+                    {asset.shortName} · {asset.displayName} · {panel.timeframe} ·{' '}
+                    {asset.exchange}
                   </span>
                 </div>
               )}
 
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  replayPhase !== 'off'
-                    ? 'bg-[#2962ff]'
-                    : 'bg-[#089981] animate-pulse'
-                }`}
-              />
+              {!showMultiPaneControls && replayPhase === 'off' ? (
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                    isLightCanvas
+                      ? 'bg-[#089981]/12 text-[#047857]'
+                      : 'bg-[#089981]/20 text-[#34d399]'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#089981] animate-pulse" />
+                  <span>Aberto</span>
+                </span>
+              ) : (
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    replayPhase !== 'off'
+                      ? 'bg-[#2962ff]'
+                      : 'bg-[#089981] animate-pulse'
+                  }`}
+                />
+              )}
             </div>
 
             {displayCandle && (
@@ -2462,17 +2633,19 @@ export const CustomChartEngine = forwardRef<
                   {changePct >= 0 ? '+' : ''}
                   {changePct.toFixed(2)}%
                 </span>
-                {appearance.showCountdown && replayPhase === 'off' && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
-                      isLightCanvas
-                        ? 'text-white bg-[#131722]'
-                        : 'text-[#d1d4dc] bg-[#131722]/80 border border-[#2a2e39]'
-                    }`}
-                  >
-                    {countdown}
-                  </span>
-                )}
+                {appearance.showCountdown &&
+                  replayPhase === 'off' &&
+                  showMultiPaneControls && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                        isLightCanvas
+                          ? 'text-white bg-[#131722]'
+                          : 'text-[#d1d4dc] bg-[#131722]/80 border border-[#2a2e39]'
+                      }`}
+                    >
+                      {countdown}
+                    </span>
+                  )}
               </div>
             )}
           </div>

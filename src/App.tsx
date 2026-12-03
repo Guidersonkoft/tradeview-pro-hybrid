@@ -144,6 +144,36 @@ export function App() {
   );
   const [floatingBarCollapsed, setFloatingBarCollapsed] =
     useState<boolean>(false);
+  const [floatingBarOffset, setFloatingBarOffset] = useState<{
+    x: number;
+    y: number;
+  }>({ x: 0, y: 0 });
+  const floatingDragRef = useRef<{
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const drag = floatingDragRef.current;
+      if (!drag) return;
+      setFloatingBarOffset({
+        x: Math.max(-520, Math.min(40, drag.originX + (e.clientX - drag.startX))),
+        y: Math.max(-4, Math.min(480, drag.originY + (e.clientY - drag.startY))),
+      });
+    };
+    const onPointerUp = () => {
+      floatingDragRef.current = null;
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, []);
 
   const [apiKey, setApiKey] = useState<string>(() => getEffectiveApiKey());
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
@@ -894,7 +924,7 @@ export function App() {
   ).length;
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#131722] text-[#d1d4dc] overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[#000000] text-[#d1d4dc] overflow-hidden">
       <Header
         layout={layout}
         activeSymbol={activePanel.symbol}
@@ -940,6 +970,10 @@ export function App() {
         onTakeScreenshot={() =>
           panelRefs.current[activePanel.id]?.takeScreenshot()
         }
+        onToggleTradingPanel={() => {
+          setBottomTab('trading');
+          setBottomDrawerOpen((v) => !v);
+        }}
       />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -962,9 +996,9 @@ export function App() {
         />
 
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
-          <main className="flex-1 min-w-0 min-h-0 bg-[#131722]">
+          <main className="flex-1 min-w-0 min-h-0 bg-[#000000]">
             <div
-              className={`grid ${gridClass} gap-[2px] h-full w-full bg-[#2a2e39]`}
+              className={`grid ${gridClass} gap-[2px] h-full w-full bg-[#24262b]`}
             >
               {visiblePanels.map((panel, idx) => {
                 const isFocused = panel.id === activePanel.id;
@@ -1034,12 +1068,30 @@ export function App() {
             </div>
           </main>
 
-          {/* TradingView Floating Favorites Drawing Bar (Top-Right near Price Scale like reference) */}
+          {/* TradingView Draggable Floating Favorites Drawing Bar */}
           {favoriteTools.length > 0 && (
-            <div className="hidden md:flex absolute top-2 right-[74px] z-20 max-w-[calc(100%-90px)] bg-[#1e222d]/95 border border-[#2a2e39] rounded-md shadow-2xl px-1 py-1 items-center gap-0.5 backdrop-blur-sm">
-              <span className="text-[#787b86] px-0.5 flex items-center">
+            <div
+              style={{
+                transform: `translate(${floatingBarOffset.x}px, ${floatingBarOffset.y}px)`,
+              }}
+              className="hidden md:flex absolute top-2 right-[82px] z-20 max-w-[calc(100%-96px)] bg-[#14161c]/95 border border-[#2a2d36] rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.55)] px-1.5 py-1 items-center gap-0.5 backdrop-blur-sm"
+            >
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  floatingDragRef.current = {
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    originX: floatingBarOffset.x,
+                    originY: floatingBarOffset.y,
+                  };
+                }}
+                title="Arrastar barra de ferramentas"
+                className="text-[#787b86] hover:text-[#d1d4dc] px-0.5 py-1 flex items-center cursor-grab active:cursor-grabbing"
+              >
                 <GripVertical className="w-3 h-3" />
-              </span>
+              </button>
               {!floatingBarCollapsed && (
                 <div className="flex items-center gap-0.5 overflow-x-auto">
                   {favoriteTools.map((toolId) => {
@@ -1055,8 +1107,8 @@ export function App() {
                         title={meta.label}
                         className={`w-6 h-6 rounded flex items-center justify-center shrink-0 transition-colors ${
                           active
-                            ? 'bg-[#2962ff]/25 text-[#2962ff]'
-                            : 'text-[#d1d4dc] hover:bg-[#2a2e39]'
+                            ? 'bg-[#262830] text-white'
+                            : 'text-[#d1d4dc]/85 hover:text-white hover:bg-[#22252c]'
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5" />
@@ -1073,7 +1125,7 @@ export function App() {
                     ? 'Expandir barra de favoritos'
                     : 'Recolher barra de favoritos'
                 }
-                className="w-5 h-6 rounded flex items-center justify-center text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#2a2e39] shrink-0"
+                className="w-5 h-6 rounded flex items-center justify-center text-[#787b86] hover:text-white hover:bg-[#22252c] shrink-0"
               >
                 {floatingBarCollapsed ? (
                   <ChevronDown className="w-3.5 h-3.5" />
@@ -1106,15 +1158,17 @@ export function App() {
             </div>
           )}
 
-          {/* Two-Row TradingView Bottom Strip + Dock/Drawer */}
+          {/* Clean Single-Row TradingView Bottom Strip + On-Demand Drawer */}
           <BottomBar
             priceScaleMode={priceScaleMode}
             autoScale={autoScale}
+            isDrawerOpen={bottomDrawerOpen}
             onSelectRange={(range: RangePreset) =>
               panelRefs.current[activePanel.id]?.applyRangePreset(range)
             }
             onToggleScaleMode={setPriceScaleMode}
             onToggleAutoScale={() => setAutoScale((v) => !v)}
+            onToggleDrawer={() => setBottomDrawerOpen((v) => !v)}
           />
 
           <BottomDrawer

@@ -74,6 +74,7 @@ interface HeaderProps {
   onUpdateAppearance: (next: ChartAppearanceSettings) => void;
   onOpenSettings: () => void;
   onTakeScreenshot: () => void;
+  onToggleTradingPanel: () => void;
 }
 
 const CHART_STYLE_OPTIONS: {
@@ -136,6 +137,7 @@ export const Header: React.FC<HeaderProps> = ({
   onUpdateAppearance,
   onOpenSettings,
   onTakeScreenshot,
+  onToggleTradingPanel,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [tfOpen, setTfOpen] = useState(false);
@@ -199,7 +201,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="h-[38px] shrink-0 bg-[#131722] border-b border-[#2a2e39] px-1.5 flex items-center justify-between gap-1 select-none z-30">
+    <header className="h-[38px] shrink-0 bg-[#000000] border-b border-[#24262b] px-1.5 flex items-center justify-between gap-1 select-none z-30">
       {/* Left TradingView Supercharts Toolbar */}
       <div className="flex items-center gap-0.5 min-w-0">
         {/* Main Menu Icon */}
@@ -208,13 +210,13 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
             title="Menu Principal"
-            className="h-7 w-7 rounded-full hover:bg-[#2a2e39] flex items-center justify-center text-[#d1d4dc] transition-colors"
+            className="h-7 w-7 rounded-full hover:bg-[#1e2026] flex items-center justify-center text-[#d1d4dc] transition-colors"
           >
             <Menu className="w-4 h-4" />
           </button>
 
           {menuOpen && (
-            <div className="absolute left-0 top-9 w-60 bg-[#1e222d] border border-[#2a2e39] rounded-md shadow-2xl py-1.5 z-50 text-xs">
+            <div className="absolute left-0 top-9 w-60 bg-[#14161c] border border-[#26282e] rounded-md shadow-2xl py-1.5 z-50 text-xs">
               <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#787b86]">
                 Preferências Rápidas
               </div>
@@ -320,7 +322,7 @@ export const Header: React.FC<HeaderProps> = ({
           type="button"
           onClick={onOpenSymbolSearch}
           title="Buscar Símbolo (Atalho: /)"
-          className="h-7 px-2 rounded hover:bg-[#2a2e39] flex items-center gap-1.5 text-xs font-bold text-[#d1d4dc] transition-colors"
+          className="h-7 px-2.5 rounded-full bg-[#16181d] hover:bg-[#22252c] border border-[#2a2d35] flex items-center gap-1.5 text-xs font-bold text-white transition-colors"
         >
           <span
             className="w-4 h-4 rounded-full text-[8px] font-extrabold flex items-center justify-center shrink-0"
@@ -339,8 +341,8 @@ export const Header: React.FC<HeaderProps> = ({
           title="Comparar ou Adicionar Símbolo (SMT)"
           className={`h-7 px-1.5 rounded flex items-center gap-1 text-xs transition-colors ${
             compareCount > 0
-              ? 'bg-[#2962ff]/20 text-[#93c5fd]'
-              : 'text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#2a2e39]'
+              ? 'bg-[#26282e] text-white'
+              : 'text-[#94a3b8] hover:text-white hover:bg-[#1e2026]'
           }`}
         >
           <PlusCircle className="w-4 h-4" />
@@ -349,7 +351,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </button>
 
-        <span className="w-px h-5 bg-[#2a2e39] mx-0.5" />
+        <span className="w-px h-5 bg-[#24262b] mx-0.5" />
 
         {/* Pinned Favorite Timeframes */}
         <div className="hidden md:flex items-center gap-0.5">
@@ -362,8 +364,8 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => onTimeframeSelect(tf)}
                 className={`h-7 px-1.5 rounded text-[12px] font-medium transition-colors ${
                   active
-                    ? 'text-[#2962ff] bg-[#2962ff]/12 font-semibold'
-                    : 'text-[#d1d4dc] hover:bg-[#2a2e39]'
+                    ? 'text-white bg-[#26282e] font-semibold'
+                    : 'text-[#d1d4dc] hover:bg-[#1e2026]'
                 }`}
               >
                 {tf}
@@ -371,7 +373,7 @@ export const Header: React.FC<HeaderProps> = ({
             );
           })}
           {!favoriteTimeframes.includes(activeTimeframe) && (
-            <span className="h-7 px-1.5 rounded text-[12px] font-semibold text-[#2962ff] bg-[#2962ff]/12 flex items-center">
+            <span className="h-7 px-1.5 rounded text-[12px] font-semibold text-white bg-[#26282e] flex items-center">
               {activeTimeframe}
             </span>
           )}
@@ -729,9 +731,18 @@ export const Header: React.FC<HeaderProps> = ({
           type="button"
           onClick={onTakeScreenshot}
           title="Tirar uma foto do gráfico (PNG sem marca d'água)"
-          className="h-7 w-7 rounded hover:bg-[#2a2e39] flex items-center justify-center text-[#d1d4dc]"
+          className="h-7 w-7 rounded hover:bg-[#1e2026] flex items-center justify-center text-[#d1d4dc]"
         >
           <Camera className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleTradingPanel}
+          title="Abrir / Fechar Painel de Negociação, Rastreador e Diário"
+          className="ml-0.5 h-7 px-3 rounded-full bg-[#16181d] hover:bg-[#242730] border border-[#2f323b] text-xs font-medium text-white transition-colors"
+        >
+          Trade
         </button>
       </div>
     </header>

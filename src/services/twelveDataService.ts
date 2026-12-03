@@ -253,6 +253,63 @@ class MarketDataService {
 
   private sharedLiveSpot = new Map<string, number>();
 
+  private live24hMeta = new Map<
+    string,
+    { openPrice: number; highPrice: number; lowPrice: number }
+  >();
+
+  private buildWatchlistSnapshot(
+    sym: string,
+    spot: number,
+    nowSec: number
+  ): TickerSnapshot {
+    const asset = getAssetConfig(sym);
+    const meta = this.live24hMeta.get(asset.symbol);
+    let openPrice: number;
+    let highPrice: number;
+    let lowPrice: number;
+
+    if (meta) {
+      openPrice = meta.openPrice;
+      highPrice = Number(Math.max(spot, meta.highPrice).toFixed(asset.decimals));
+      lowPrice = Number(Math.min(spot, meta.lowPrice).toFixed(asset.decimals));
+    } else {
+      const simNow = sampleContinuousSpot(asset.symbol, nowSec);
+      const ratio = simNow > 0 ? spot / simNow : 1;
+      openPrice = Number(
+        (sampleContinuousSpot(asset.symbol, nowSec - 86400) * ratio).toFixed(
+          asset.decimals
+        )
+      );
+      highPrice = Number(
+        Math.max(
+          spot,
+          openPrice,
+          sampleContinuousSpot(asset.symbol, nowSec - 14400) * ratio
+        ).toFixed(asset.decimals)
+      );
+      lowPrice = Number(
+        Math.min(
+          spot,
+          openPrice,
+          sampleContinuousSpot(asset.symbol, nowSec - 28800) * ratio
+        ).toFixed(asset.decimals)
+      );
+    }
+
+    const changePercent =
+      openPrice > 0 ? ((spot - openPrice) / openPrice) * 100 : 0;
+
+    return {
+      symbol: sym,
+      price: spot,
+      openPrice,
+      highPrice,
+      lowPrice,
+      changePercent,
+    };
+  }
+
   public generateSimulatedCandles(
     symbol: string,
     timeframe: Timeframe,
@@ -819,37 +876,86 @@ class MarketDataService {
           this.sharedLiveSpot.get(asset.symbol) ??
           sampleContinuousSpot(asset.symbol, nowSec);
         this.sharedLiveSpot.set(asset.symbol, spot);
-        const openPrice = sampleContinuousSpot(asset.symbol, nowSec - 86400);
-        const highPrice = Number(
-          Math.max(
-            spot,
-            openPrice,
-            sampleContinuousSpot(asset.symbol, nowSec - 14400)
-          ).toFixed(asset.decimals)
-        );
-        const lowPrice = Number(
-          Math.min(
-            spot,
-            openPrice,
-            sampleContinuousSpot(asset.symbol, nowSec - 28800)
-          ).toFixed(asset.decimals)
-        );
-        const changePercent =
-          openPrice > 0 ? ((spot - openPrice) / openPrice) * 100 : 0;
-
-        result[sym] = {
-          symbol: sym,
-          price: spot,
-          openPrice,
-          highPrice,
-          lowPrice,
-          changePercent,
-        };
+        result[sym] = this.buildWatchlistSnapshot(sym, spot, nowSec);
       }
       return result;
     };
 
     onBatchUpdate(buildInitial());
+
+    let disposed = false;
+    const binancePairs = uniqueSymbols
+      .map((sym) => ({ sym, binance: getBinanceSpotSymbol(sym) }))
+      .filter((x): x is { sym: string; binance: string } => Boolean(x.binance));
+
+    const refreshBinance24h = async () => {
+      if (binancePairs.length === 0 || disposed) return;
+      try {
+        const bList = Array.from(new Set(binancePairs.map((p) => p.binance)));
+        const url = `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(
+          JSON.stringify(bList)
+        )}`;
+        const res = await fetch(url);
+        if (!res.ok || disposed) return;
+        const rows: unknown = await res.json();
+        if (!Array.isArray(rows) || disposed) return;
+
+        const byBinance = new Map<
+          string,
+          { last: number; open: number; high: number; low: number }
+        >();
+        for (const row of rows) {
+          if (!row || typeof row !== 'object') continue;
+          const r = row as Record<string, unknown>;
+          const bSym = typeof r.symbol === 'string' ? r.symbol : '';
+          const last = Number(r.lastPrice);
+          const open = Number(r.openPrice);
+          const high = Number(r.highPrice);
+          const low = Number(r.lowPrice);
+          if (
+            bSym &&
+            Number.isFinite(last) &&
+            last > 0 &&
+            Number.isFinite(open) &&
+            open > 0
+          ) {
+            byBinance.set(bSym, {
+              last,
+              open,
+              high: Number.isFinite(high) ? high : Math.max(last, open),
+              low: Number.isFinite(low) ? low : Math.min(last, open),
+            });
+          }
+        }
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        const liveUpdates: Record<string, TickerSnapshot> = {};
+        for (const pair of binancePairs) {
+          const item = byBinance.get(pair.binance);
+          if (!item) continue;
+          const asset = getAssetConfig(pair.sym);
+          const spot = Number(item.last.toFixed(asset.decimals));
+          this.sharedLiveSpot.set(asset.symbol, spot);
+          this.live24hMeta.set(asset.symbol, {
+            openPrice: Number(item.open.toFixed(asset.decimals)),
+            highPrice: Number(item.high.toFixed(asset.decimals)),
+            lowPrice: Number(item.low.toFixed(asset.decimals)),
+          });
+          liveUpdates[pair.sym] = this.buildWatchlistSnapshot(
+            pair.sym,
+            spot,
+            nowSec
+          );
+        }
+        if (Object.keys(liveUpdates).length > 0 && !disposed) {
+          onBatchUpdate(liveUpdates);
+        }
+      } catch {
+        // Ignore Binance 24h ticker fetch errors
+      }
+    };
+
+    refreshBinance24h();
 
     const timer = window.setInterval(() => {
       const nowSec = Math.floor(Date.now() / 1000);
@@ -859,28 +965,20 @@ class MarketDataService {
         const asset = getAssetConfig(sym);
         const prev = this.sharedLiveSpot.get(asset.symbol) ?? asset.basePrice;
         const delta =
-          (Math.random() - 0.5) * asset.basePrice * asset.volatility * 0.08;
+          (Math.random() - 0.5) * prev * asset.volatility * 0.08;
         const price = Number(
           Math.max(asset.tickSize, prev + delta).toFixed(asset.decimals)
         );
         this.sharedLiveSpot.set(asset.symbol, price);
-        const openPrice = sampleContinuousSpot(asset.symbol, nowSec - 86400);
-        const changePercent =
-          openPrice > 0 ? ((price - openPrice) / openPrice) * 100 : 0;
-
-        next[sym] = {
-          symbol: sym,
-          price,
-          openPrice,
-          highPrice: Math.max(price, openPrice),
-          lowPrice: Math.min(price, openPrice),
-          changePercent,
-        };
+        next[sym] = this.buildWatchlistSnapshot(sym, price, nowSec);
       }
       onBatchUpdate(next);
     }, 1800);
 
-    return () => window.clearInterval(timer);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
   }
 }
 

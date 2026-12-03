@@ -36,7 +36,16 @@ export type ChartStyle =
 
 export type PriceScaleModeKey = 'normal' | 'percentage' | 'logarithmic';
 
-export type RangePreset = '1D' | '5D' | '1M' | '3M' | '6M' | '1Y' | 'ALL';
+export type RangePreset =
+  | '1D'
+  | '5D'
+  | '1M'
+  | '3M'
+  | '6M'
+  | 'YTD'
+  | '1Y'
+  | '5Y'
+  | 'ALL';
 
 export type AssetCategory =
   | 'metal'

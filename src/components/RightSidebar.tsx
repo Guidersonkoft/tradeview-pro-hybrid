@@ -98,12 +98,14 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   return (
     <div className="flex h-full shrink-0">
       {isOpen && (
-        <aside className="w-[300px] shrink-0 bg-[#1e222d] border-l border-[#2a2e39] flex flex-col h-full overflow-hidden">
-          <div className="h-9 shrink-0 px-3 border-b border-[#2a2e39] flex items-center justify-between bg-[#131722]/70">
-            <span className="text-xs font-bold text-[#d1d4dc]">
-              {currentTabMeta.label}
-            </span>
-          </div>
+        <aside className="w-[292px] shrink-0 bg-[#000000] border-l border-[#24262b] flex flex-col h-full overflow-hidden">
+          {activeTab !== 'watchlist' && (
+            <div className="h-9 shrink-0 px-3 border-b border-[#24262b] flex items-center justify-between bg-[#000000]">
+              <span className="text-xs font-bold text-[#d1d4dc]">
+                {currentTabMeta.label}
+              </span>
+            </div>
+          )}
 
           <div className="flex-1 min-h-0 overflow-hidden">
             {activeTab === 'watchlist' && (
@@ -150,7 +152,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       )}
 
       {/* TradingView Far-Right Vertical Icon Dock */}
-      <nav className="w-11 shrink-0 bg-[#131722] border-l border-[#2a2e39] flex flex-col items-center py-2 gap-1.5 select-none">
+      <nav className="w-10 shrink-0 bg-[#000000] border-l border-[#24262b] flex flex-col items-center py-2 gap-1.5 select-none">
         {DOCK_TABS.map((tab) => {
           const Icon = tab.icon;
           const active = isOpen && activeTab === tab.id;
@@ -162,8 +164,8 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               title={tab.label}
               className={`relative w-8 h-8 rounded flex items-center justify-center transition-colors ${
                 active
-                  ? 'bg-[#2962ff]/20 text-[#2962ff]'
-                  : 'text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#2a2e39]'
+                  ? 'bg-[#22252c] text-white'
+                  : 'text-[#787b86] hover:text-white hover:bg-[#16181d]'
               }`}
             >
               <Icon className="w-[18px] h-[18px]" />

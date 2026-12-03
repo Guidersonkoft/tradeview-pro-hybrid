@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { PanelBottom } from 'lucide-react';
 import {
   MarketSessionsSnapshot,
   PriceScaleModeKey,
@@ -9,9 +10,11 @@ import { getMarketSessionsStatus } from '../utils/smcIndicators';
 interface BottomBarProps {
   priceScaleMode: PriceScaleModeKey;
   autoScale: boolean;
+  isDrawerOpen?: boolean;
   onSelectRange: (range: RangePreset) => void;
   onToggleScaleMode: (mode: PriceScaleModeKey) => void;
   onToggleAutoScale: () => void;
+  onToggleDrawer?: () => void;
 }
 
 const RANGES: { id: RangePreset; label: string }[] = [
@@ -20,16 +23,20 @@ const RANGES: { id: RangePreset; label: string }[] = [
   { id: '1M', label: '1M' },
   { id: '3M', label: '3M' },
   { id: '6M', label: '6M' },
+  { id: 'YTD', label: 'YTD' },
   { id: '1Y', label: '1A' },
-  { id: 'ALL', label: 'Tudo' },
+  { id: '5Y', label: '5A' },
+  { id: 'ALL', label: 'Todos' },
 ];
 
 export const BottomBar: React.FC<BottomBarProps> = ({
   priceScaleMode,
   autoScale,
+  isDrawerOpen = false,
   onSelectRange,
   onToggleScaleMode,
   onToggleAutoScale,
+  onToggleDrawer,
 }) => {
   const [useUtc, setUseUtc] = useState(false);
   const [sessions, setSessions] = useState<MarketSessionsSnapshot>(() =>
@@ -44,19 +51,38 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   }, []);
 
   return (
-    <div className="h-[30px] shrink-0 bg-[#131722] border-t border-[#2a2e39] px-3 flex items-center justify-between gap-2 text-[11px] select-none overflow-hidden whitespace-nowrap">
-      {/* Left: Range Presets */}
+    <div className="h-[28px] shrink-0 bg-[#000000] border-t border-[#24262b] px-2.5 flex items-center justify-between gap-2 text-[11px] select-none overflow-hidden whitespace-nowrap">
+      {/* Left: Range Presets + Drawer Toggle */}
       <div className="flex items-center gap-0.5 min-w-0">
         {RANGES.map((r) => (
           <button
             key={r.id}
             type="button"
             onClick={() => onSelectRange(r.id)}
-            className="px-2 py-0.5 rounded text-[#d1d4dc]/85 hover:text-white hover:bg-[#2a2e39]/70 font-medium transition-colors"
+            className="px-1.5 py-0.5 rounded text-[#d1d4dc]/90 hover:text-white hover:bg-[#1e2026] font-medium transition-colors"
           >
             {r.label}
           </button>
         ))}
+
+        {onToggleDrawer && (
+          <button
+            type="button"
+            onClick={onToggleDrawer}
+            title={
+              isDrawerOpen
+                ? 'Fechar Painel Inferior'
+                : 'Abrir Painel de Negociação / Rastreador'
+            }
+            className={`ml-1 px-1.5 py-0.5 rounded flex items-center gap-1 transition-colors ${
+              isDrawerOpen
+                ? 'bg-[#22252c] text-white'
+                : 'text-[#787b86] hover:text-white hover:bg-[#1e2026]'
+            }`}
+          >
+            <PanelBottom className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
       {/* Right: Clickable Clock (UTC-3 / UTC), Session Pills, and Scale Toggles */}
@@ -67,12 +93,10 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           title="Clique para alternar entre Horário de Brasília (UTC-3) e UTC"
           className="font-mono tabular-nums text-[11px] text-[#d1d4dc] hover:text-white transition-colors"
         >
-          {useUtc
-            ? `${sessions.utcTime} (UTC)`
-            : `${sessions.brtTime} (UTC-3)`}
+          {useUtc ? `${sessions.utcTime} UTC` : `${sessions.brtTime} UTC-3`}
         </button>
 
-        <div className="hidden sm:flex items-center gap-1">
+        <div className="hidden lg:flex items-center gap-1">
           {sessions.sessions.map((s) => {
             const isAsia = s.id === 'asia';
             return (
@@ -98,7 +122,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           })}
         </div>
 
-        <span className="w-px h-3.5 bg-[#2a2e39]" />
+        <span className="w-px h-3.5 bg-[#24262b]" />
 
         <div className="flex items-center gap-0.5">
           <button
@@ -111,8 +135,8 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             title="Porcentagem (%)"
             className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
               priceScaleMode === 'percentage'
-                ? 'text-[#2962ff] bg-[#2962ff]/15'
-                : 'text-[#d1d4dc]/80 hover:bg-[#2a2e39]'
+                ? 'text-white bg-[#22252c]'
+                : 'text-[#94a3b8] hover:text-white hover:bg-[#1e2026]'
             }`}
           >
             %
@@ -127,8 +151,8 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             title="Logarítmica"
             className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
               priceScaleMode === 'logarithmic'
-                ? 'text-[#2962ff] bg-[#2962ff]/15'
-                : 'text-[#d1d4dc]/80 hover:bg-[#2a2e39]'
+                ? 'text-white bg-[#22252c]'
+                : 'text-[#94a3b8] hover:text-white hover:bg-[#1e2026]'
             }`}
           >
             log
@@ -139,8 +163,8 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             title="Automático (ajusta dados na tela)"
             className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
               autoScale
-                ? 'text-[#2962ff] bg-[#2962ff]/15'
-                : 'text-[#d1d4dc]/80 hover:bg-[#2a2e39]'
+                ? 'text-white bg-[#22252c]'
+                : 'text-[#94a3b8] hover:text-white hover:bg-[#1e2026]'
             }`}
           >
             auto

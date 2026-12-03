@@ -123,11 +123,12 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
     }
   };
 
+  if (!isOpen) return null;
+
   return (
-    <section className="shrink-0 bg-[#131722] border-t border-[#2a2e39] flex flex-col select-none">
+    <section className="shrink-0 bg-[#000000] border-t border-[#24262b] flex flex-col select-none">
       {/* Collapsible Drawer Content */}
-      {isOpen && (
-        <div className="h-[215px] flex flex-col border-b border-[#2a2e39] overflow-hidden text-xs">
+      <div className="h-[215px] flex flex-col border-b border-[#24262b] overflow-hidden text-xs">
           {activeTab === 'screener' && (
             <div className="flex flex-col h-full">
               <div className="h-8 shrink-0 px-3 bg-[#1e222d]/60 border-b border-[#2a2e39] flex items-center justify-between gap-2">
@@ -487,11 +488,10 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
               </div>
             </div>
           )}
-        </div>
-      )}
+      </div>
 
-      {/* Permanent 30px Bottom Dock Strip (TradingView style) */}
-      <div className="h-[30px] px-3 flex items-center justify-between gap-2 text-[11px] overflow-hidden whitespace-nowrap">
+      {/* Bottom Dock Strip when Drawer Open */}
+      <div className="h-[28px] bg-[#0e1015] px-3 flex items-center justify-between gap-2 text-[11px] overflow-hidden whitespace-nowrap">
         <div className="flex items-center gap-1 min-w-0">
           {(
             [
