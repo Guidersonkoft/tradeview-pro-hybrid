@@ -144,11 +144,74 @@ interface CustomChartEngineProps {
   ) => void;
 }
 
-interface PendingAnchor {
-  tool: 'trendline' | 'channel' | 'fib' | 'rect' | 'long' | 'short' | 'measure';
+interface AnchorPoint {
   time: number;
   logical: number;
   price: number;
+}
+
+interface PendingAnchor {
+  tool: DrawingTool;
+  p1: AnchorPoint;
+  p2?: AnchorPoint;
+}
+
+const THREE_POINT_TOOLS = new Set<DrawingTool>([
+  'channel',
+  'flatchannel',
+  'disjointchannel',
+  'pitchfork',
+  'schiff',
+  'modschiff',
+  'insidepitchfork',
+]);
+
+function computeLinearRegressionForRange(
+  candles: Candle[],
+  t1: number,
+  t2: number,
+  fallbackStart: number,
+  fallbackEnd: number,
+  minStd: number
+): { startPrice: number; endPrice: number; stdDev: number } {
+  const minT = Math.min(t1, t2);
+  const maxT = Math.max(t1, t2);
+  const subset = candles.filter((c) => c.time >= minT && c.time <= maxT);
+  if (subset.length < 3) {
+    return {
+      startPrice: fallbackStart,
+      endPrice: fallbackEnd,
+      stdDev: Math.max(minStd, Math.abs(fallbackEnd - fallbackStart) * 0.15),
+    };
+  }
+  const n = subset.length;
+  const meanX = (n - 1) / 2;
+  let sumY = 0;
+  for (let i = 0; i < n; i++) sumY += subset[i].close;
+  const meanY = sumY / n;
+
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = i - meanX;
+    num += dx * (subset[i].close - meanY);
+    den += dx * dx;
+  }
+  const slope = den > 0 ? num / den : 0;
+  const intercept = meanY - slope * meanX;
+
+  let sqErr = 0;
+  for (let i = 0; i < n; i++) {
+    const fit = intercept + slope * i;
+    const diff = subset[i].close - fit;
+    sqErr += diff * diff;
+  }
+  const stdDev = Math.max(minStd, Math.sqrt(sqErr / n));
+  const fitFirst = intercept;
+  const fitLast = intercept + slope * (n - 1);
+  return t1 <= t2
+    ? { startPrice: fitFirst, endPrice: fitLast, stdDev }
+    : { startPrice: fitLast, endPrice: fitFirst, stdDev };
 }
 
 interface PendingTextInput {
@@ -168,7 +231,15 @@ interface ContextMenuState {
 type ReplayPhase = 'off' | 'selecting' | 'paused' | 'playing';
 
 const COMPARE_COLORS = ['#f59e0b', '#ec4899', '#06b6d4'];
-const STYLE_COLORS = ['#2962ff', '#089981', '#f23645', '#f59e0b', '#a855f7', '#d1d4dc'];
+const STYLE_COLORS = [
+  '#2962ff',
+  '#131722',
+  '#089981',
+  '#f23645',
+  '#f59e0b',
+  '#a855f7',
+  '#d1d4dc',
+];
 
 function toChartCandle(c: Candle) {
   return {
@@ -852,87 +923,213 @@ export const CustomChartEngine = forwardRef<
       );
       const currentAsset = assetRef.current;
       const roundPrice = (v: number) => Number(v.toFixed(currentAsset.decimals));
+      const curPrice = roundPrice(hoveredPrice);
 
-      if (anchor.tool === 'trendline') {
-        setPreviewDrawing({
-          id: 'preview-trendline',
-          kind: 'trendline',
-          startTime: anchor.time,
-          endTime: time,
-          startLogical: anchor.logical,
-          endLogical: logical,
-          startPrice: anchor.price,
-          endPrice: roundPrice(hoveredPrice),
-        });
-      } else if (anchor.tool === 'channel') {
-        const defaultOffset = currentAsset.pipSize * 20;
-        setPreviewDrawing({
-          id: 'preview-channel',
-          kind: 'channel',
-          startTime: anchor.time,
-          endTime: time,
-          startLogical: anchor.logical,
-          endLogical: logical,
-          startPrice: anchor.price,
-          endPrice: roundPrice(hoveredPrice),
-          offsetPrice: defaultOffset,
-        });
-      } else if (anchor.tool === 'fib') {
-        setPreviewDrawing({
-          id: 'preview-fib',
-          kind: 'fib',
-          startTime: anchor.time,
-          endTime: time,
-          startLogical: anchor.logical,
-          endLogical: logical,
-          startPrice: anchor.price,
-          endPrice: roundPrice(hoveredPrice),
-        });
-      } else if (anchor.tool === 'rect') {
-        setPreviewDrawing({
-          id: 'preview-rect',
-          kind: 'rect',
-          startTime: anchor.time,
-          endTime: time,
-          startLogical: anchor.logical,
-          endLogical: logical,
-          topPrice: roundPrice(Math.max(anchor.price, hoveredPrice)),
-          bottomPrice: roundPrice(Math.min(anchor.price, hoveredPrice)),
-        });
-      } else if (anchor.tool === 'measure') {
-        setPreviewDrawing({
-          id: 'preview-measure',
-          kind: 'measure',
-          startTime: anchor.time,
-          endTime: time,
-          startLogical: anchor.logical,
-          endLogical: logical,
-          startPrice: anchor.price,
-          endPrice: roundPrice(hoveredPrice),
-        });
-      } else if (anchor.tool === 'long' || anchor.tool === 'short') {
-        const minStep = currentAsset.tickSize * 5;
-        const sl =
-          anchor.tool === 'long'
-            ? Math.min(anchor.price - minStep, hoveredPrice)
-            : Math.max(anchor.price + minStep, hoveredPrice);
-        const tp = calculateAutoTakeProfit(anchor.price, sl, 3);
-        const endLogical = Math.max(anchor.logical + 16, logical);
-        const step = TIMEFRAME_SECONDS[timeframeRef.current];
-        const endTime = time > anchor.time ? time : anchor.time + 16 * step;
+      const buildPreviewFromAnchor = (): ChartDrawing | null => {
+        const { p1, p2, tool } = anchor;
 
-        setPreviewDrawing({
-          id: 'preview-pos',
-          kind: anchor.tool,
-          startTime: anchor.time,
-          endTime,
-          startLogical: anchor.logical,
-          endLogical,
-          entry: roundPrice(anchor.price),
-          stopLoss: roundPrice(sl),
-          takeProfit: roundPrice(tp),
-        });
-      }
+        if (THREE_POINT_TOOLS.has(tool)) {
+          if (!p2) {
+            return {
+              id: 'preview-3pt-base',
+              kind: 'trendline',
+              startTime: p1.time,
+              endTime: time,
+              startLogical: p1.logical,
+              endLogical: logical,
+              startPrice: p1.price,
+              endPrice: curPrice,
+              lineStyle: 'dashed',
+            };
+          }
+          if (tool === 'channel') {
+            const spanL = p2.logical - p1.logical;
+            const ratio =
+              Math.abs(spanL) > 0.001
+                ? (logical - p1.logical) / spanL
+                : Math.abs(p2.time - p1.time) > 0
+                  ? (time - p1.time) / (p2.time - p1.time)
+                  : 0;
+            const baseAtCursor = p1.price + (p2.price - p1.price) * ratio;
+            return {
+              id: 'preview-channel',
+              kind: 'channel',
+              startTime: p1.time,
+              endTime: p2.time,
+              startLogical: p1.logical,
+              endLogical: p2.logical,
+              startPrice: p1.price,
+              endPrice: p2.price,
+              offsetPrice: roundPrice(curPrice - baseAtCursor),
+            };
+          }
+          if (tool === 'flatchannel') {
+            return {
+              id: 'preview-flatchannel',
+              kind: 'flatchannel',
+              startTime: p1.time,
+              endTime: p2.time,
+              startLogical: p1.logical,
+              endLogical: p2.logical,
+              startPrice: p1.price,
+              endPrice: p2.price,
+              flatPrice: curPrice,
+            };
+          }
+          if (tool === 'disjointchannel') {
+            const spanL = p2.logical - p1.logical;
+            const ratio =
+              Math.abs(spanL) > 0.001
+                ? (logical - p1.logical) / spanL
+                : Math.abs(p2.time - p1.time) > 0
+                  ? (time - p1.time) / (p2.time - p1.time)
+                  : 0;
+            const offsetPrice = roundPrice(
+              curPrice - p1.price + (p2.price - p1.price) * ratio
+            );
+            return {
+              id: 'preview-disjoint',
+              kind: 'disjointchannel',
+              startTime: p1.time,
+              endTime: p2.time,
+              startLogical: p1.logical,
+              endLogical: p2.logical,
+              startPrice: p1.price,
+              endPrice: p2.price,
+              offsetPrice,
+            };
+          }
+          if (
+            tool === 'pitchfork' ||
+            tool === 'schiff' ||
+            tool === 'modschiff' ||
+            tool === 'insidepitchfork'
+          ) {
+            return {
+              id: `preview-${tool}`,
+              kind: tool,
+              p0Time: p1.time,
+              p0Logical: p1.logical,
+              p0Price: p1.price,
+              p1Time: p2.time,
+              p1Logical: p2.logical,
+              p1Price: p2.price,
+              p2Time: time,
+              p2Logical: logical,
+              p2Price: curPrice,
+            };
+          }
+        }
+
+        if (
+          tool === 'trendline' ||
+          tool === 'ray' ||
+          tool === 'infoline' ||
+          tool === 'extline' ||
+          tool === 'trendangle' ||
+          tool === 'arrow'
+        ) {
+          return {
+            id: `preview-${tool}`,
+            kind: tool,
+            startTime: p1.time,
+            endTime: time,
+            startLogical: p1.logical,
+            endLogical: logical,
+            startPrice: p1.price,
+            endPrice: curPrice,
+          };
+        }
+
+        if (tool === 'regtrend') {
+          const reg = computeLinearRegressionForRange(
+            candlesRef.current,
+            p1.time,
+            time,
+            p1.price,
+            curPrice,
+            currentAsset.pipSize * 4
+          );
+          return {
+            id: 'preview-regtrend',
+            kind: 'regtrend',
+            startTime: p1.time,
+            endTime: time,
+            startLogical: p1.logical,
+            endLogical: logical,
+            startPrice: roundPrice(reg.startPrice),
+            endPrice: roundPrice(reg.endPrice),
+            stdDev: roundPrice(reg.stdDev),
+          };
+        }
+
+        if (tool === 'fib') {
+          return {
+            id: 'preview-fib',
+            kind: 'fib',
+            startTime: p1.time,
+            endTime: time,
+            startLogical: p1.logical,
+            endLogical: logical,
+            startPrice: p1.price,
+            endPrice: curPrice,
+          };
+        }
+
+        if (tool === 'rect') {
+          return {
+            id: 'preview-rect',
+            kind: 'rect',
+            startTime: p1.time,
+            endTime: time,
+            startLogical: p1.logical,
+            endLogical: logical,
+            topPrice: roundPrice(Math.max(p1.price, hoveredPrice)),
+            bottomPrice: roundPrice(Math.min(p1.price, hoveredPrice)),
+          };
+        }
+
+        if (tool === 'measure') {
+          return {
+            id: 'preview-measure',
+            kind: 'measure',
+            startTime: p1.time,
+            endTime: time,
+            startLogical: p1.logical,
+            endLogical: logical,
+            startPrice: p1.price,
+            endPrice: curPrice,
+          };
+        }
+
+        if (tool === 'long' || tool === 'short') {
+          const minStep = currentAsset.tickSize * 5;
+          const sl =
+            tool === 'long'
+              ? Math.min(p1.price - minStep, hoveredPrice)
+              : Math.max(p1.price + minStep, hoveredPrice);
+          const tp = calculateAutoTakeProfit(p1.price, sl, 3);
+          const endLogical = Math.max(p1.logical + 16, logical);
+          const step = TIMEFRAME_SECONDS[timeframeRef.current];
+          const endTime = time > p1.time ? time : p1.time + 16 * step;
+
+          return {
+            id: 'preview-pos',
+            kind: tool,
+            startTime: p1.time,
+            endTime,
+            startLogical: p1.logical,
+            endLogical,
+            entry: roundPrice(p1.price),
+            stopLoss: roundPrice(sl),
+            takeProfit: roundPrice(tp),
+          };
+        }
+
+        return null;
+      };
+
+      setPreviewDrawing(buildPreviewFromAnchor());
     };
 
     const handleClick = (
@@ -983,12 +1180,13 @@ export const CustomChartEngine = forwardRef<
         param.time,
         param.point.x
       );
+      const curPrice = roundPrice(clickedPrice);
 
       if (tool === 'hline') {
         const created: ChartDrawing = {
           id: `hline-${Date.now()}`,
           kind: 'hline',
-          price: roundPrice(clickedPrice),
+          price: curPrice,
         };
         onAddDrawingRef.current(created);
         setSelectedDrawingId(created.id);
@@ -1002,7 +1200,7 @@ export const CustomChartEngine = forwardRef<
           kind: 'hray',
           startTime: time,
           startLogical: logical,
-          price: roundPrice(clickedPrice),
+          price: curPrice,
         };
         onAddDrawingRef.current(created);
         setSelectedDrawingId(created.id);
@@ -1023,6 +1221,20 @@ export const CustomChartEngine = forwardRef<
         return;
       }
 
+      if (tool === 'crossline') {
+        const created: ChartDrawing = {
+          id: `crossline-${Date.now()}`,
+          kind: 'crossline',
+          time,
+          logical,
+          price: curPrice,
+        };
+        onAddDrawingRef.current(created);
+        setSelectedDrawingId(created.id);
+        commitToolFinish();
+        return;
+      }
+
       if (tool === 'text') {
         setTextDraft('');
         setPendingText({
@@ -1030,7 +1242,7 @@ export const CustomChartEngine = forwardRef<
           y: param.point.y,
           time,
           logical,
-          price: roundPrice(clickedPrice),
+          price: curPrice,
         });
         return;
       }
@@ -1039,90 +1251,194 @@ export const CustomChartEngine = forwardRef<
       if (!anchor || anchor.tool !== tool) {
         setPendingAnchor({
           tool,
-          time,
-          logical,
-          price: roundPrice(clickedPrice),
+          p1: {
+            time,
+            logical,
+            price: curPrice,
+          },
         });
         return;
       }
 
+      if (THREE_POINT_TOOLS.has(tool) && !anchor.p2) {
+        setPendingAnchor({
+          ...anchor,
+          p2: {
+            time,
+            logical,
+            price: curPrice,
+          },
+        });
+        return;
+      }
+
+      const { p1, p2 } = anchor;
       let created: ChartDrawing | null = null;
 
-      if (tool === 'trendline') {
+      if (
+        tool === 'trendline' ||
+        tool === 'ray' ||
+        tool === 'infoline' ||
+        tool === 'extline' ||
+        tool === 'trendangle' ||
+        tool === 'arrow'
+      ) {
         created = {
-          id: `trendline-${Date.now()}`,
-          kind: 'trendline',
-          startTime: anchor.time,
+          id: `${tool}-${Date.now()}`,
+          kind: tool,
+          startTime: p1.time,
           endTime: time,
-          startLogical: anchor.logical,
+          startLogical: p1.logical,
           endLogical: logical,
-          startPrice: anchor.price,
-          endPrice: roundPrice(clickedPrice),
+          startPrice: p1.price,
+          endPrice: curPrice,
         };
-      } else if (tool === 'channel') {
+      } else if (tool === 'regtrend') {
+        const reg = computeLinearRegressionForRange(
+          candlesRef.current,
+          p1.time,
+          time,
+          p1.price,
+          curPrice,
+          currentAsset.pipSize * 4
+        );
+        created = {
+          id: `regtrend-${Date.now()}`,
+          kind: 'regtrend',
+          startTime: p1.time,
+          endTime: time,
+          startLogical: p1.logical,
+          endLogical: logical,
+          startPrice: roundPrice(reg.startPrice),
+          endPrice: roundPrice(reg.endPrice),
+          stdDev: roundPrice(reg.stdDev),
+        };
+      } else if (tool === 'channel' && p2) {
+        const spanL = p2.logical - p1.logical;
+        const ratio =
+          Math.abs(spanL) > 0.001
+            ? (logical - p1.logical) / spanL
+            : Math.abs(p2.time - p1.time) > 0
+              ? (time - p1.time) / (p2.time - p1.time)
+              : 0;
+        const baseAtCursor = p1.price + (p2.price - p1.price) * ratio;
         created = {
           id: `channel-${Date.now()}`,
           kind: 'channel',
-          startTime: anchor.time,
-          endTime: time,
-          startLogical: anchor.logical,
-          endLogical: logical,
-          startPrice: anchor.price,
-          endPrice: roundPrice(clickedPrice),
-          offsetPrice: roundPrice(currentAsset.pipSize * 20),
+          startTime: p1.time,
+          endTime: p2.time,
+          startLogical: p1.logical,
+          endLogical: p2.logical,
+          startPrice: p1.price,
+          endPrice: p2.price,
+          offsetPrice: roundPrice(curPrice - baseAtCursor),
+        };
+      } else if (tool === 'flatchannel' && p2) {
+        created = {
+          id: `flatchannel-${Date.now()}`,
+          kind: 'flatchannel',
+          startTime: p1.time,
+          endTime: p2.time,
+          startLogical: p1.logical,
+          endLogical: p2.logical,
+          startPrice: p1.price,
+          endPrice: p2.price,
+          flatPrice: curPrice,
+        };
+      } else if (tool === 'disjointchannel' && p2) {
+        const spanL = p2.logical - p1.logical;
+        const ratio =
+          Math.abs(spanL) > 0.001
+            ? (logical - p1.logical) / spanL
+            : Math.abs(p2.time - p1.time) > 0
+              ? (time - p1.time) / (p2.time - p1.time)
+              : 0;
+        const offsetPrice = roundPrice(
+          curPrice - p1.price + (p2.price - p1.price) * ratio
+        );
+        created = {
+          id: `disjointchannel-${Date.now()}`,
+          kind: 'disjointchannel',
+          startTime: p1.time,
+          endTime: p2.time,
+          startLogical: p1.logical,
+          endLogical: p2.logical,
+          startPrice: p1.price,
+          endPrice: p2.price,
+          offsetPrice,
+        };
+      } else if (
+        (tool === 'pitchfork' ||
+          tool === 'schiff' ||
+          tool === 'modschiff' ||
+          tool === 'insidepitchfork') &&
+        p2
+      ) {
+        created = {
+          id: `${tool}-${Date.now()}`,
+          kind: tool,
+          p0Time: p1.time,
+          p0Logical: p1.logical,
+          p0Price: p1.price,
+          p1Time: p2.time,
+          p1Logical: p2.logical,
+          p1Price: p2.price,
+          p2Time: time,
+          p2Logical: logical,
+          p2Price: curPrice,
         };
       } else if (tool === 'fib') {
         created = {
           id: `fib-${Date.now()}`,
           kind: 'fib',
-          startTime: anchor.time,
+          startTime: p1.time,
           endTime: time,
-          startLogical: anchor.logical,
+          startLogical: p1.logical,
           endLogical: logical,
-          startPrice: anchor.price,
-          endPrice: roundPrice(clickedPrice),
+          startPrice: p1.price,
+          endPrice: curPrice,
         };
       } else if (tool === 'rect') {
         created = {
           id: `rect-${Date.now()}`,
           kind: 'rect',
-          startTime: anchor.time,
+          startTime: p1.time,
           endTime: time,
-          startLogical: anchor.logical,
+          startLogical: p1.logical,
           endLogical: logical,
-          topPrice: roundPrice(Math.max(anchor.price, clickedPrice)),
-          bottomPrice: roundPrice(Math.min(anchor.price, clickedPrice)),
+          topPrice: roundPrice(Math.max(p1.price, clickedPrice)),
+          bottomPrice: roundPrice(Math.min(p1.price, clickedPrice)),
         };
       } else if (tool === 'measure') {
         created = {
           id: `measure-${Date.now()}`,
           kind: 'measure',
-          startTime: anchor.time,
+          startTime: p1.time,
           endTime: time,
-          startLogical: anchor.logical,
+          startLogical: p1.logical,
           endLogical: logical,
-          startPrice: anchor.price,
-          endPrice: roundPrice(clickedPrice),
+          startPrice: p1.price,
+          endPrice: curPrice,
         };
       } else if (tool === 'long' || tool === 'short') {
         const minStep = currentAsset.tickSize * 5;
         const sl = roundPrice(
           tool === 'long'
-            ? Math.min(anchor.price - minStep, clickedPrice)
-            : Math.max(anchor.price + minStep, clickedPrice)
+            ? Math.min(p1.price - minStep, clickedPrice)
+            : Math.max(p1.price + minStep, clickedPrice)
         );
-        const entry = roundPrice(anchor.price);
+        const entry = roundPrice(p1.price);
         const tp = roundPrice(calculateAutoTakeProfit(entry, sl, 3));
         const step = TIMEFRAME_SECONDS[timeframeRef.current];
-        const endLogical = Math.max(anchor.logical + 16, logical);
-        const endTime = time > anchor.time ? time : anchor.time + 16 * step;
+        const endLogical = Math.max(p1.logical + 16, logical);
+        const endTime = time > p1.time ? time : p1.time + 16 * step;
 
         created = {
           id: `${tool}-${Date.now()}`,
           kind: tool,
-          startTime: anchor.time,
+          startTime: p1.time,
           endTime,
-          startLogical: anchor.logical,
+          startLogical: p1.logical,
           endLogical,
           entry,
           stopLoss: sl,
@@ -2774,21 +3090,23 @@ export const CustomChartEngine = forwardRef<
 
         {/* Floating Drawing Style Toolbar when a drawing is selected */}
         {selectedDrawing && isActive && (() => {
-          const supportsColor =
-            selectedDrawing.kind === 'hline' ||
-            selectedDrawing.kind === 'hray' ||
-            selectedDrawing.kind === 'vline' ||
-            selectedDrawing.kind === 'trendline' ||
-            selectedDrawing.kind === 'channel' ||
-            selectedDrawing.kind === 'rect' ||
-            selectedDrawing.kind === 'text';
-          const supportsLine =
-            selectedDrawing.kind === 'hline' ||
-            selectedDrawing.kind === 'hray' ||
-            selectedDrawing.kind === 'vline' ||
-            selectedDrawing.kind === 'trendline' ||
-            selectedDrawing.kind === 'channel' ||
-            selectedDrawing.kind === 'rect';
+          type ColorEditableDrawing = Extract<ChartDrawing, { color?: string }>;
+          type LineEditableDrawing = Extract<
+            ChartDrawing,
+            { lineWidth?: number; lineStyle?: DrawingLineStyle }
+          >;
+          const colorDrawing =
+            'color' in selectedDrawing ||
+            (selectedDrawing.kind !== 'fib' &&
+              selectedDrawing.kind !== 'measure' &&
+              selectedDrawing.kind !== 'long' &&
+              selectedDrawing.kind !== 'short')
+              ? (selectedDrawing as ColorEditableDrawing)
+              : null;
+          const lineDrawing =
+            colorDrawing && colorDrawing.kind !== 'text'
+              ? (colorDrawing as LineEditableDrawing)
+              : null;
 
           return (
             <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 bg-[#1e222d]/95 border border-[#2a2e39] rounded-md shadow-2xl px-2.5 py-1 flex items-center gap-2 text-[11px]">
@@ -2796,17 +3114,17 @@ export const CustomChartEngine = forwardRef<
                 Estilo:
               </span>
 
-              {supportsColor && (
+              {colorDrawing && (
                 <div className="flex items-center gap-1">
                   {STYLE_COLORS.map((c) => (
                     <button
                       key={c}
                       type="button"
                       onClick={() =>
-                        onUpdateDrawing({ ...selectedDrawing, color: c })
+                        onUpdateDrawing({ ...colorDrawing, color: c })
                       }
                       className={`w-3.5 h-3.5 rounded-full border ${
-                        (selectedDrawing.color ?? '#2962ff') === c
+                        (colorDrawing.color ?? '#2962ff') === c
                           ? 'border-white scale-110'
                           : 'border-transparent'
                       }`}
@@ -2816,17 +3134,17 @@ export const CustomChartEngine = forwardRef<
                 </div>
               )}
 
-              {supportsLine && (
+              {lineDrawing && (
                 <div className="flex items-center gap-0.5 border-l border-[#2a2e39] pl-2">
                   {[1, 2, 3].map((w) => (
                     <button
                       key={w}
                       type="button"
                       onClick={() =>
-                        onUpdateDrawing({ ...selectedDrawing, lineWidth: w })
+                        onUpdateDrawing({ ...lineDrawing, lineWidth: w })
                       }
                       className={`px-1.5 py-0.5 rounded font-mono ${
-                        (selectedDrawing.lineWidth ?? 1.5) === w
+                        (lineDrawing.lineWidth ?? 1.5) === w
                           ? 'bg-[#2962ff] text-white'
                           : 'text-[#787b86] hover:text-[#d1d4dc]'
                       }`}
@@ -2837,7 +3155,7 @@ export const CustomChartEngine = forwardRef<
                 </div>
               )}
 
-              {supportsLine && (
+              {lineDrawing && (
                 <div className="flex items-center gap-0.5 border-l border-[#2a2e39] pl-2">
                   {(
                     [
@@ -2851,12 +3169,12 @@ export const CustomChartEngine = forwardRef<
                       type="button"
                       onClick={() =>
                         onUpdateDrawing({
-                          ...selectedDrawing,
+                          ...lineDrawing,
                           lineStyle: st.id,
                         })
                       }
                       className={`px-1.5 py-0.5 rounded font-mono ${
-                        (selectedDrawing.lineStyle ?? 'solid') === st.id
+                        (lineDrawing.lineStyle ?? 'solid') === st.id
                           ? 'bg-[#2962ff] text-white'
                           : 'text-[#787b86] hover:text-[#d1d4dc]'
                       }`}
@@ -3017,16 +3335,55 @@ export const CustomChartEngine = forwardRef<
               'Clique para posicionar Raio Horizontal'}
             {activeTool === 'vline' &&
               'Clique para posicionar Linha Vertical'}
+            {activeTool === 'crossline' &&
+              'Clique para posicionar Linha Cruzada (Horizontal + Vertical)'}
             {activeTool === 'text' &&
               'Clique no ponto onde deseja inserir texto'}
             {activeTool === 'trendline' &&
               (pendingAnchor
-                ? 'Clique no segundo ponto da Linha de Tendência (Esc cancela)'
+                ? 'Clique no 2º ponto da Linha de Tendência (Esc cancela)'
                 : 'Clique no ponto inicial da Linha de Tendência')}
-            {activeTool === 'channel' &&
+            {activeTool === 'ray' &&
               (pendingAnchor
-                ? 'Clique no segundo ponto para completar o Canal Paralelo'
-                : 'Clique no início da linha base do Canal Paralelo')}
+                ? 'Clique na direção para estender o Raio (Esc cancela)'
+                : 'Clique na origem do Raio')}
+            {activeTool === 'infoline' &&
+              (pendingAnchor
+                ? 'Clique no 2º ponto para exibir variações e ângulo'
+                : 'Clique no início da Linha de Informações')}
+            {activeTool === 'extline' &&
+              (pendingAnchor
+                ? 'Clique no 2º ponto para estender infinitamente'
+                : 'Clique no 1º ponto da Linha Estendida')}
+            {activeTool === 'trendangle' &&
+              (pendingAnchor
+                ? 'Clique no 2º ponto para medir o Ângulo de Tendência'
+                : 'Clique na origem do Ângulo de Tendência')}
+            {activeTool === 'arrow' &&
+              (pendingAnchor
+                ? 'Clique na ponta da Seta (Esc cancela)'
+                : 'Clique na base da Seta')}
+            {activeTool === 'regtrend' &&
+              (pendingAnchor
+                ? 'Clique no fim do intervalo para calcular Regressão Linear (±2σ)'
+                : 'Clique no início do intervalo da Tendência de Regressão')}
+            {(activeTool === 'channel' ||
+              activeTool === 'flatchannel' ||
+              activeTool === 'disjointchannel') &&
+              (!pendingAnchor
+                ? 'Passo 1/3: Clique no início da linha base do Canal'
+                : !pendingAnchor.p2
+                  ? 'Passo 2/3: Clique no fim da linha base do Canal'
+                  : 'Passo 3/3: Clique para definir a abertura / borda oposta')}
+            {(activeTool === 'pitchfork' ||
+              activeTool === 'schiff' ||
+              activeTool === 'modschiff' ||
+              activeTool === 'insidepitchfork') &&
+              (!pendingAnchor
+                ? 'Passo 1/3: Clique no pivô de origem (P0) do Garfo'
+                : !pendingAnchor.p2
+                  ? 'Passo 2/3: Clique no 2º pivô (P1) do Garfo'
+                  : 'Passo 3/3: Clique no 3º pivô (P2) para projetar o Garfo')}
             {activeTool === 'fib' &&
               (pendingAnchor
                 ? 'Clique no segundo extremo para traçar Fibonacci (Esc cancela)'

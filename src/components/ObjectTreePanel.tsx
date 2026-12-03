@@ -1,14 +1,23 @@
 import React from 'react';
 import {
+  Activity,
   ArrowDownRight,
   ArrowUpRight,
+  Compass,
   Eye,
   EyeOff,
+  GitBranch,
   GitCommitHorizontal,
+  GitFork,
+  GitMerge,
+  Info,
+  Maximize2,
   Minus,
   MoveRight,
+  Plus,
   Ruler,
   SlidersHorizontal,
+  Split,
   Square,
   Trash2,
   TrendingUp,
@@ -81,12 +90,126 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
           title: 'Linha Vertical',
           detail: new Date(d.time * 1000).toISOString().slice(11, 16) + ' UTC',
         };
+      case 'crossline':
+        return {
+          icon: Plus,
+          title: 'Linha Cruzada',
+          detail: formatPrice(d.price, asset.decimals),
+        };
       case 'trendline':
         return {
           icon: TrendingUp,
           title: 'Linha de Tendência',
           detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
             d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'ray':
+        return {
+          icon: ArrowUpRight,
+          title: 'Raio',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'infoline':
+        return {
+          icon: Info,
+          title: 'Linha de Informações',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'extline':
+        return {
+          icon: Maximize2,
+          title: 'Linha Estendida',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'trendangle':
+        return {
+          icon: Compass,
+          title: 'Ângulo de Tendência',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'arrow':
+        return {
+          icon: ArrowUpRight,
+          title: 'Seta',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'regtrend':
+        return {
+          icon: Activity,
+          title: 'Tendência de Regressão',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'flatchannel':
+        return {
+          icon: SlidersHorizontal,
+          title: 'Topo / Fundo Plano',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} · ${formatPrice(
+            d.flatPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'disjointchannel':
+        return {
+          icon: Split,
+          title: 'Canal Disjunto',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'pitchfork':
+        return {
+          icon: GitFork,
+          title: 'Garfo (Pitchfork)',
+          detail: `${formatPrice(d.p0Price, asset.decimals)} · ${formatPrice(
+            d.p1Price,
+            asset.decimals
+          )}`,
+        };
+      case 'schiff':
+        return {
+          icon: GitBranch,
+          title: 'Garfo de Schiff',
+          detail: `${formatPrice(d.p0Price, asset.decimals)} · ${formatPrice(
+            d.p1Price,
+            asset.decimals
+          )}`,
+        };
+      case 'modschiff':
+        return {
+          icon: GitMerge,
+          title: 'Garfo de Schiff Modificado',
+          detail: `${formatPrice(d.p0Price, asset.decimals)} · ${formatPrice(
+            d.p1Price,
+            asset.decimals
+          )}`,
+        };
+      case 'insidepitchfork':
+        return {
+          icon: GitFork,
+          title: 'Garfo Interno',
+          detail: `${formatPrice(d.p0Price, asset.decimals)} · ${formatPrice(
+            d.p1Price,
             asset.decimals
           )}`,
         };

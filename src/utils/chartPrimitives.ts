@@ -47,6 +47,81 @@ function getLineDash(style?: DrawingLineStyle): number[] {
   return [];
 }
 
+function extendRayToBounds(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  width: number,
+  height: number
+): { x: number; y: number } {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.001) return { x: x2, y: y2 };
+  const scale = (Math.max(width, height) * 2.5) / len;
+  return { x: x1 + dx * scale, y: y1 + dy * scale };
+}
+
+function extendLineToBounds(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  width: number,
+  height: number
+): { ax: number; ay: number; bx: number; by: number } {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.001) return { ax: x1, ay: y1, bx: x2, by: y2 };
+  const scale = (Math.max(width, height) * 2.5) / len;
+  return {
+    ax: x1 - dx * scale,
+    ay: y1 - dy * scale,
+    bx: x1 + dx * scale,
+    by: y1 + dy * scale,
+  };
+}
+
+function drawArrowhead(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  size: number,
+  color: string
+) {
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(
+    x2 - size * Math.cos(angle - Math.PI / 6),
+    y2 - size * Math.sin(angle - Math.PI / 6)
+  );
+  ctx.lineTo(
+    x2 - size * Math.cos(angle + Math.PI / 6),
+    y2 - size * Math.sin(angle + Math.PI / 6)
+  );
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function hexToFillRgba(hex: string, alpha: number): string {
+  const clean = hex.trim().replace('#', '');
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return `rgba(41, 98, 255, ${alpha})`;
+}
+
 function drawAnchorHandle(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -262,7 +337,41 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           if (isSelected) {
             drawAnchorHandle(ctx, x, height * 0.5, color);
           }
-        } else if (d.kind === 'trendline') {
+        } else if (d.kind === 'crossline') {
+          const x = this.resolveX(d.time, d.logical);
+          const y = this.series.priceToCoordinate(d.price);
+          if (x === null || y === null) continue;
+          const color = d.color ?? '#2962ff';
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.5;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(width, y);
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, height);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+          const badge = `${d.price.toFixed(decimals)}`;
+          const tw = ctx.measureText(badge).width;
+          ctx.fillStyle = color;
+          ctx.fillRect(8, y - 15, tw + 10, 14);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(badge, 13, y - 4);
+
+          if (isSelected) {
+            drawAnchorHandle(ctx, x, y, color);
+          }
+        } else if (
+          d.kind === 'trendline' ||
+          d.kind === 'ray' ||
+          d.kind === 'extline' ||
+          d.kind === 'arrow' ||
+          d.kind === 'trendangle' ||
+          d.kind === 'infoline'
+        ) {
           const x1 = this.resolveX(d.startTime, d.startLogical);
           const x2 = this.resolveX(d.endTime, d.endLogical);
           const y1 = this.series.priceToCoordinate(d.startPrice);
@@ -273,11 +382,105 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.strokeStyle = color;
           ctx.lineWidth = d.lineWidth ?? 1.75;
           ctx.setLineDash(getLineDash(d.lineStyle));
-          ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          ctx.stroke();
-          ctx.setLineDash([]);
+
+          if (d.kind === 'ray') {
+            const end = extendRayToBounds(x1, y1, x2, y2, width, height);
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(end.x, end.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          } else if (d.kind === 'extline') {
+            const ext = extendLineToBounds(x1, y1, x2, y2, width, height);
+            ctx.beginPath();
+            ctx.moveTo(ext.ax, ext.ay);
+            ctx.lineTo(ext.bx, ext.by);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+
+          if (d.kind === 'arrow') {
+            drawArrowhead(
+              ctx,
+              x1,
+              y1,
+              x2,
+              y2,
+              Math.max(9, (d.lineWidth ?? 1.75) * 4.5),
+              color
+            );
+          }
+
+          if (d.kind === 'trendangle') {
+            const rad = Math.atan2(y2 - y1, x2 - x1);
+            const deg = (-rad * 180) / Math.PI;
+            ctx.save();
+            ctx.strokeStyle = hexToFillRgba(color, 0.55);
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x1 + (x2 >= x1 ? 46 : -46), y1);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            const arcR = 26;
+            const startAng = x2 >= x1 ? 0 : Math.PI;
+            ctx.beginPath();
+            ctx.arc(x1, y1, arcR, startAng, rad, y2 < y1 ? x2 >= x1 : x2 < x1);
+            ctx.stroke();
+
+            const badgeText = `${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°`;
+            ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+            const bw = ctx.measureText(badgeText).width + 10;
+            const bx = x1 + (x2 >= x1 ? 30 : -30 - bw);
+            const by = y1 + (y2 <= y1 ? -20 : 8);
+            ctx.fillStyle = '#131722';
+            ctx.fillRect(bx, by, bw, 15);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(badgeText, bx + 5, by + 11);
+            ctx.restore();
+          }
+
+          if (d.kind === 'infoline') {
+            const diff = d.endPrice - d.startPrice;
+            const pct = d.startPrice !== 0 ? (diff / d.startPrice) * 100 : 0;
+            const pts = pipSize > 0 ? Math.abs(diff) / pipSize : Math.abs(diff);
+            const bars =
+              d.startLogical !== undefined && d.endLogical !== undefined
+                ? Math.abs(Math.round(d.endLogical - d.startLogical))
+                : 0;
+            const deg = (-Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
+            const l1 = `${diff >= 0 ? '+' : ''}${diff.toFixed(decimals)} (${
+              pct >= 0 ? '+' : ''
+            }${pct.toFixed(2)}%)`;
+            const l2 = `${pts.toFixed(1)} pts · ${bars}b · ${deg.toFixed(0)}°`;
+
+            ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+            const boxW =
+              Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width) +
+              14;
+            const boxH = 30;
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2;
+            const bx = Math.max(6, Math.min(width - boxW - 6, mx - boxW / 2));
+            const by = Math.max(6, Math.min(height - boxH - 6, my - boxH - 8));
+            ctx.fillStyle = 'rgba(19, 23, 34, 0.92)';
+            ctx.fillRect(bx, by, boxW, boxH);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(bx, by, boxW, boxH);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(l1, bx + 7, by + 12);
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillText(l2, bx + 7, by + 24);
+          }
 
           drawAnchorHandle(ctx, x1, y1, color);
           drawAnchorHandle(ctx, x2, y2, color);
@@ -301,8 +504,7 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
 
           const color = d.color ?? '#2962ff';
 
-          // Translucent channel fill
-          ctx.fillStyle = 'rgba(41, 98, 255, 0.10)';
+          ctx.fillStyle = hexToFillRgba(color, 0.11);
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
@@ -311,7 +513,6 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.closePath();
           ctx.fill();
 
-          // Upper & lower rails
           ctx.strokeStyle = color;
           ctx.lineWidth = d.lineWidth ?? 1.5;
           ctx.setLineDash(getLineDash(d.lineStyle));
@@ -322,7 +523,6 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.lineTo(x2, y4);
           ctx.stroke();
 
-          // Dashed equilibrium midline
           ctx.setLineDash([4, 4]);
           ctx.lineWidth = 1;
           ctx.beginPath();
@@ -336,6 +536,316 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
             drawAnchorHandle(ctx, x2, y2, color);
             drawAnchorHandle(ctx, x1, y3, color);
             drawAnchorHandle(ctx, x2, y4, color);
+          }
+        } else if (d.kind === 'regtrend') {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          const y1 = this.series.priceToCoordinate(d.startPrice);
+          const y2 = this.series.priceToCoordinate(d.endPrice);
+          const band = d.stdDev * 2;
+          const yt1 = this.series.priceToCoordinate(d.startPrice + band);
+          const yt2 = this.series.priceToCoordinate(d.endPrice + band);
+          const yb1 = this.series.priceToCoordinate(d.startPrice - band);
+          const yb2 = this.series.priceToCoordinate(d.endPrice - band);
+          if (
+            x1 === null ||
+            x2 === null ||
+            y1 === null ||
+            y2 === null ||
+            yt1 === null ||
+            yt2 === null ||
+            yb1 === null ||
+            yb2 === null
+          ) {
+            continue;
+          }
+
+          const color = d.color ?? '#2962ff';
+
+          ctx.fillStyle = 'rgba(41, 98, 255, 0.11)';
+          ctx.beginPath();
+          ctx.moveTo(x1, yt1);
+          ctx.lineTo(x2, yt2);
+          ctx.lineTo(x2, y2);
+          ctx.lineTo(x1, y1);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(242, 54, 69, 0.11)';
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.lineTo(x2, yb2);
+          ctx.lineTo(x1, yb1);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.5;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.beginPath();
+          ctx.moveTo(x1, yt1);
+          ctx.lineTo(x2, yt2);
+          ctx.moveTo(x1, yb1);
+          ctx.lineTo(x2, yb2);
+          ctx.stroke();
+
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (isSelected) {
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
+          }
+        } else if (d.kind === 'flatchannel') {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          const y1 = this.series.priceToCoordinate(d.startPrice);
+          const y2 = this.series.priceToCoordinate(d.endPrice);
+          const yFlat = this.series.priceToCoordinate(d.flatPrice);
+          if (
+            x1 === null ||
+            x2 === null ||
+            y1 === null ||
+            y2 === null ||
+            yFlat === null
+          ) {
+            continue;
+          }
+
+          const color = d.color ?? '#2962ff';
+
+          ctx.fillStyle = hexToFillRgba(color, 0.11);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.lineTo(x2, yFlat);
+          ctx.lineTo(x1, yFlat);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.5;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.moveTo(x1, yFlat);
+          ctx.lineTo(x2, yFlat);
+          ctx.stroke();
+
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x1, (y1 + yFlat) / 2);
+          ctx.lineTo(x2, (y2 + yFlat) / 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (isSelected) {
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
+            drawAnchorHandle(ctx, x1, yFlat, color);
+            drawAnchorHandle(ctx, x2, yFlat, color);
+          }
+        } else if (d.kind === 'disjointchannel') {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          const y1 = this.series.priceToCoordinate(d.startPrice);
+          const y2 = this.series.priceToCoordinate(d.endPrice);
+          const p3 = d.startPrice + d.offsetPrice;
+          const p4 = p3 - (d.endPrice - d.startPrice);
+          const y3 = this.series.priceToCoordinate(p3);
+          const y4 = this.series.priceToCoordinate(p4);
+          if (
+            x1 === null ||
+            x2 === null ||
+            y1 === null ||
+            y2 === null ||
+            y3 === null ||
+            y4 === null
+          ) {
+            continue;
+          }
+
+          const color = d.color ?? '#2962ff';
+
+          ctx.fillStyle = hexToFillRgba(color, 0.11);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.lineTo(x2, y4);
+          ctx.lineTo(x1, y3);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.5;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.moveTo(x1, y3);
+          ctx.lineTo(x2, y4);
+          ctx.stroke();
+
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x1, (y1 + y3) / 2);
+          ctx.lineTo(x2, (y2 + y4) / 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (isSelected) {
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
+            drawAnchorHandle(ctx, x1, y3, color);
+            drawAnchorHandle(ctx, x2, y4, color);
+          }
+        } else if (
+          d.kind === 'pitchfork' ||
+          d.kind === 'schiff' ||
+          d.kind === 'modschiff' ||
+          d.kind === 'insidepitchfork'
+        ) {
+          const x0 = this.resolveX(d.p0Time, d.p0Logical);
+          const x1 = this.resolveX(d.p1Time, d.p1Logical);
+          const x2 = this.resolveX(d.p2Time, d.p2Logical);
+          const y0 = this.series.priceToCoordinate(d.p0Price);
+          const y1 = this.series.priceToCoordinate(d.p1Price);
+          const y2 = this.series.priceToCoordinate(d.p2Price);
+          if (
+            x0 === null ||
+            x1 === null ||
+            x2 === null ||
+            y0 === null ||
+            y1 === null ||
+            y2 === null
+          ) {
+            continue;
+          }
+
+          const color = d.color ?? '#2962ff';
+
+          let ox: number = x0;
+          let oy: number = y0;
+          let mx: number = (x1 + x2) / 2;
+          let my: number = (y1 + y2) / 2;
+          let t1x: number = x1;
+          let t1y: number = y1;
+          let t2x: number = x2;
+          let t2y: number = y2;
+
+          if (d.kind === 'schiff') {
+            oy = (y0 + y1) / 2;
+          } else if (d.kind === 'modschiff') {
+            ox = (x0 + x1) / 2;
+            oy = (y0 + y1) / 2;
+          } else if (d.kind === 'insidepitchfork') {
+            ox = (x0 + x1) / 2;
+            oy = (y0 + y1) / 2;
+            mx = x2;
+            my = y2;
+            t1x = x0;
+            t1y = y0;
+            t2x = x1;
+            t2y = y1;
+          }
+
+          const dx = mx - ox;
+          const dy = my - oy;
+          const medEnd = extendRayToBounds(ox, oy, mx, my, width, height);
+          const tine1End = extendRayToBounds(
+            t1x,
+            t1y,
+            t1x + dx,
+            t1y + dy,
+            width,
+            height
+          );
+          const tine2End = extendRayToBounds(
+            t2x,
+            t2y,
+            t2x + dx,
+            t2y + dy,
+            width,
+            height
+          );
+
+          // Upper & Lower Pitchfork Shading
+          ctx.fillStyle = hexToFillRgba(color, 0.08);
+          ctx.beginPath();
+          ctx.moveTo(t1x, t1y);
+          ctx.lineTo(tine1End.x, tine1End.y);
+          ctx.lineTo(medEnd.x, medEnd.y);
+          ctx.lineTo(mx, my);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(8, 153, 129, 0.08)';
+          ctx.beginPath();
+          ctx.moveTo(mx, my);
+          ctx.lineTo(medEnd.x, medEnd.y);
+          ctx.lineTo(tine2End.x, tine2End.y);
+          ctx.lineTo(t2x, t2y);
+          ctx.closePath();
+          ctx.fill();
+
+          // Median + Outer Tines
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.5;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.beginPath();
+          ctx.moveTo(ox, oy);
+          ctx.lineTo(medEnd.x, medEnd.y);
+          ctx.moveTo(t1x, t1y);
+          ctx.lineTo(tine1End.x, tine1End.y);
+          ctx.moveTo(t2x, t2y);
+          ctx.lineTo(tine2End.x, tine2End.y);
+          ctx.stroke();
+
+          // Base connector & 50% inner warning rails
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(t1x, t1y);
+          ctx.lineTo(t2x, t2y);
+          const m1x = (t1x + mx) / 2;
+          const m1y = (t1y + my) / 2;
+          const m1End = extendRayToBounds(
+            m1x,
+            m1y,
+            m1x + dx,
+            m1y + dy,
+            width,
+            height
+          );
+          ctx.moveTo(m1x, m1y);
+          ctx.lineTo(m1End.x, m1End.y);
+          const m2x = (t2x + mx) / 2;
+          const m2y = (t2y + my) / 2;
+          const m2End = extendRayToBounds(
+            m2x,
+            m2y,
+            m2x + dx,
+            m2y + dy,
+            width,
+            height
+          );
+          ctx.moveTo(m2x, m2y);
+          ctx.lineTo(m2End.x, m2End.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (isSelected) {
+            drawAnchorHandle(ctx, x0, y0, color);
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
           }
         } else if (d.kind === 'fib') {
           const x1 = this.resolveX(d.startTime, d.startLogical);

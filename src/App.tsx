@@ -792,6 +792,9 @@ export function App() {
       } else if (e.altKey && e.key.toLowerCase() === 'v') {
         e.preventDefault();
         setActiveTool('vline');
+      } else if (e.altKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        setActiveTool('crossline');
       } else if (e.altKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setActiveTool('fib');

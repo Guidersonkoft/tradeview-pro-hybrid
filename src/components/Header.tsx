@@ -305,6 +305,10 @@ export const Header: React.FC<HeaderProps> = ({
                   <kbd className="font-mono text-[#d1d4dc]">Alt+J</kbd>
                 </div>
                 <div className="flex justify-between">
+                  <span>Linha Cruzada</span>
+                  <kbd className="font-mono text-[#d1d4dc]">Alt+C</kbd>
+                </div>
+                <div className="flex justify-between">
                   <span>Alerta no Preço</span>
                   <kbd className="font-mono text-[#d1d4dc]">Alt+A</kbd>
                 </div>

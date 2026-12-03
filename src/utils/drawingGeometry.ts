@@ -20,6 +20,38 @@ function pointToSegmentDist(
   return Math.hypot(px - projX, py - projY);
 }
 
+function pointToRayDist(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, ((px - x1) * dx + (py - y1) * dy) / lenSq);
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function pointToLineDist(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  const t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
 function resolveX(
   chart: IChartApi,
   timeSec: number,
@@ -57,13 +89,43 @@ export function hitTestDrawings(
     } else if (d.kind === 'vline') {
       const x = resolveX(chart, d.time, d.logical);
       if (x !== null && Math.abs(px - x) <= tolerance) return d.id;
-    } else if (d.kind === 'trendline') {
+    } else if (d.kind === 'crossline') {
+      const x = resolveX(chart, d.time, d.logical);
+      const y = series.priceToCoordinate(d.price);
+      if (
+        (y !== null && Math.abs(py - y) <= tolerance) ||
+        (x !== null && Math.abs(px - x) <= tolerance)
+      ) {
+        return d.id;
+      }
+    } else if (
+      d.kind === 'trendline' ||
+      d.kind === 'infoline' ||
+      d.kind === 'trendangle' ||
+      d.kind === 'arrow'
+    ) {
       const x1 = resolveX(chart, d.startTime, d.startLogical);
       const x2 = resolveX(chart, d.endTime, d.endLogical);
       const y1 = series.priceToCoordinate(d.startPrice);
       const y2 = series.priceToCoordinate(d.endPrice);
       if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) {
         if (pointToSegmentDist(px, py, x1, y1, x2, y2) <= tolerance) return d.id;
+      }
+    } else if (d.kind === 'ray') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const y1 = series.priceToCoordinate(d.startPrice);
+      const y2 = series.priceToCoordinate(d.endPrice);
+      if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) {
+        if (pointToRayDist(px, py, x1, y1, x2, y2) <= tolerance) return d.id;
+      }
+    } else if (d.kind === 'extline') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const y1 = series.priceToCoordinate(d.startPrice);
+      const y2 = series.priceToCoordinate(d.endPrice);
+      if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) {
+        if (pointToLineDist(px, py, x1, y1, x2, y2) <= tolerance) return d.id;
       }
     } else if (d.kind === 'channel') {
       const x1 = resolveX(chart, d.startTime, d.startLogical);
@@ -83,6 +145,126 @@ export function hitTestDrawings(
         if (
           pointToSegmentDist(px, py, x1, y1, x2, y2) <= tolerance ||
           pointToSegmentDist(px, py, x1, y3, x2, y4) <= tolerance
+        ) {
+          return d.id;
+        }
+      }
+    } else if (d.kind === 'regtrend') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const y1 = series.priceToCoordinate(d.startPrice);
+      const y2 = series.priceToCoordinate(d.endPrice);
+      const band = d.stdDev * 2;
+      const yt1 = series.priceToCoordinate(d.startPrice + band);
+      const yt2 = series.priceToCoordinate(d.endPrice + band);
+      const yb1 = series.priceToCoordinate(d.startPrice - band);
+      const yb2 = series.priceToCoordinate(d.endPrice - band);
+      if (
+        x1 !== null &&
+        x2 !== null &&
+        y1 !== null &&
+        y2 !== null &&
+        yt1 !== null &&
+        yt2 !== null &&
+        yb1 !== null &&
+        yb2 !== null
+      ) {
+        if (
+          pointToSegmentDist(px, py, x1, y1, x2, y2) <= tolerance ||
+          pointToSegmentDist(px, py, x1, yt1, x2, yt2) <= tolerance ||
+          pointToSegmentDist(px, py, x1, yb1, x2, yb2) <= tolerance
+        ) {
+          return d.id;
+        }
+      }
+    } else if (d.kind === 'flatchannel') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const y1 = series.priceToCoordinate(d.startPrice);
+      const y2 = series.priceToCoordinate(d.endPrice);
+      const yf = series.priceToCoordinate(d.flatPrice);
+      if (x1 !== null && x2 !== null && y1 !== null && y2 !== null && yf !== null) {
+        if (
+          pointToSegmentDist(px, py, x1, y1, x2, y2) <= tolerance ||
+          pointToSegmentDist(px, py, x1, yf, x2, yf) <= tolerance
+        ) {
+          return d.id;
+        }
+      }
+    } else if (d.kind === 'disjointchannel') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const y1 = series.priceToCoordinate(d.startPrice);
+      const y2 = series.priceToCoordinate(d.endPrice);
+      const p3 = d.startPrice + d.offsetPrice;
+      const p4 = p3 - (d.endPrice - d.startPrice);
+      const y3 = series.priceToCoordinate(p3);
+      const y4 = series.priceToCoordinate(p4);
+      if (
+        x1 !== null &&
+        x2 !== null &&
+        y1 !== null &&
+        y2 !== null &&
+        y3 !== null &&
+        y4 !== null
+      ) {
+        if (
+          pointToSegmentDist(px, py, x1, y1, x2, y2) <= tolerance ||
+          pointToSegmentDist(px, py, x1, y3, x2, y4) <= tolerance
+        ) {
+          return d.id;
+        }
+      }
+    } else if (
+      d.kind === 'pitchfork' ||
+      d.kind === 'schiff' ||
+      d.kind === 'modschiff' ||
+      d.kind === 'insidepitchfork'
+    ) {
+      const x0 = resolveX(chart, d.p0Time, d.p0Logical);
+      const x1 = resolveX(chart, d.p1Time, d.p1Logical);
+      const x2 = resolveX(chart, d.p2Time, d.p2Logical);
+      const y0 = series.priceToCoordinate(d.p0Price);
+      const y1 = series.priceToCoordinate(d.p1Price);
+      const y2 = series.priceToCoordinate(d.p2Price);
+      if (
+        x0 !== null &&
+        x1 !== null &&
+        x2 !== null &&
+        y0 !== null &&
+        y1 !== null &&
+        y2 !== null
+      ) {
+        let ox: number = x0;
+        let oy: number = y0;
+        let mx: number = (x1 + x2) / 2;
+        let my: number = (y1 + y2) / 2;
+        let t1x: number = x1;
+        let t1y: number = y1;
+        let t2x: number = x2;
+        let t2y: number = y2;
+        if (d.kind === 'schiff') {
+          oy = (y0 + y1) / 2;
+        } else if (d.kind === 'modschiff') {
+          ox = (x0 + x1) / 2;
+          oy = (y0 + y1) / 2;
+        } else if (d.kind === 'insidepitchfork') {
+          ox = (x0 + x1) / 2;
+          oy = (y0 + y1) / 2;
+          mx = x2;
+          my = y2;
+          t1x = x0;
+          t1y = y0;
+          t2x = x1;
+          t2y = y1;
+        }
+        const dx = mx - ox;
+        const dy = my - oy;
+        if (
+          pointToRayDist(px, py, ox, oy, mx, my) <= tolerance ||
+          pointToRayDist(px, py, t1x, t1y, t1x + dx, t1y + dy) <= tolerance ||
+          pointToRayDist(px, py, t2x, t2y, t2x + dx, t2y + dy) <= tolerance ||
+          pointToSegmentDist(px, py, t1x, t1y, t2x, t2y) <= tolerance
         ) {
           return d.id;
         }
@@ -177,7 +359,22 @@ export function translateDrawingByDelta(
         time: Math.round(d.time + deltaTime),
         logical: d.logical !== undefined ? d.logical + deltaLogical : undefined,
       };
+    case 'crossline':
+      return {
+        ...d,
+        time: Math.round(d.time + deltaTime),
+        logical: d.logical !== undefined ? d.logical + deltaLogical : undefined,
+        price: r(d.price + deltaPrice),
+      };
     case 'trendline':
+    case 'ray':
+    case 'infoline':
+    case 'extline':
+    case 'trendangle':
+    case 'arrow':
+    case 'channel':
+    case 'regtrend':
+    case 'disjointchannel':
       return {
         ...d,
         startTime: Math.round(d.startTime + deltaTime),
@@ -189,7 +386,7 @@ export function translateDrawingByDelta(
         startPrice: r(d.startPrice + deltaPrice),
         endPrice: r(d.endPrice + deltaPrice),
       };
-    case 'channel':
+    case 'flatchannel':
       return {
         ...d,
         startTime: Math.round(d.startTime + deltaTime),
@@ -200,6 +397,26 @@ export function translateDrawingByDelta(
           d.endLogical !== undefined ? d.endLogical + deltaLogical : undefined,
         startPrice: r(d.startPrice + deltaPrice),
         endPrice: r(d.endPrice + deltaPrice),
+        flatPrice: r(d.flatPrice + deltaPrice),
+      };
+    case 'pitchfork':
+    case 'schiff':
+    case 'modschiff':
+    case 'insidepitchfork':
+      return {
+        ...d,
+        p0Time: Math.round(d.p0Time + deltaTime),
+        p1Time: Math.round(d.p1Time + deltaTime),
+        p2Time: Math.round(d.p2Time + deltaTime),
+        p0Logical:
+          d.p0Logical !== undefined ? d.p0Logical + deltaLogical : undefined,
+        p1Logical:
+          d.p1Logical !== undefined ? d.p1Logical + deltaLogical : undefined,
+        p2Logical:
+          d.p2Logical !== undefined ? d.p2Logical + deltaLogical : undefined,
+        p0Price: r(d.p0Price + deltaPrice),
+        p1Price: r(d.p1Price + deltaPrice),
+        p2Price: r(d.p2Price + deltaPrice),
       };
     case 'rect':
       return {

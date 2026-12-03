@@ -133,10 +133,23 @@ export type DrawingLineStyle = 'solid' | 'dashed' | 'dotted';
 export type DrawingTool =
   | 'crosshair'
   | 'trendline'
-  | 'hray'
+  | 'ray'
+  | 'infoline'
+  | 'extline'
+  | 'trendangle'
   | 'hline'
+  | 'hray'
   | 'vline'
+  | 'crossline'
+  | 'arrow'
   | 'channel'
+  | 'regtrend'
+  | 'flatchannel'
+  | 'disjointchannel'
+  | 'pitchfork'
+  | 'schiff'
+  | 'modschiff'
+  | 'insidepitchfork'
   | 'fib'
   | 'rect'
   | 'long'
@@ -174,9 +187,26 @@ export interface VLineDrawing {
   lineWidth?: number;
 }
 
+export interface CrossLineDrawing {
+  id: string;
+  kind: 'crossline';
+  time: number;
+  logical?: number;
+  price: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
 export interface TrendlineDrawing {
   id: string;
-  kind: 'trendline';
+  kind:
+    | 'trendline'
+    | 'ray'
+    | 'infoline'
+    | 'extline'
+    | 'trendangle'
+    | 'arrow';
   startTime: number;
   endTime: number;
   startLogical?: number;
@@ -198,6 +228,68 @@ export interface ChannelDrawing {
   startPrice: number;
   endPrice: number;
   offsetPrice: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface RegTrendDrawing {
+  id: string;
+  kind: 'regtrend';
+  startTime: number;
+  endTime: number;
+  startLogical?: number;
+  endLogical?: number;
+  startPrice: number;
+  endPrice: number;
+  stdDev: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface FlatChannelDrawing {
+  id: string;
+  kind: 'flatchannel';
+  startTime: number;
+  endTime: number;
+  startLogical?: number;
+  endLogical?: number;
+  startPrice: number;
+  endPrice: number;
+  flatPrice: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface DisjointChannelDrawing {
+  id: string;
+  kind: 'disjointchannel';
+  startTime: number;
+  endTime: number;
+  startLogical?: number;
+  endLogical?: number;
+  startPrice: number;
+  endPrice: number;
+  offsetPrice: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface PitchforkDrawing {
+  id: string;
+  kind: 'pitchfork' | 'schiff' | 'modschiff' | 'insidepitchfork';
+  p0Time: number;
+  p0Logical?: number;
+  p0Price: number;
+  p1Time: number;
+  p1Logical?: number;
+  p1Price: number;
+  p2Time: number;
+  p2Logical?: number;
+  p2Price: number;
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
@@ -265,8 +357,13 @@ export type ChartDrawing =
   | HLineDrawing
   | HRayDrawing
   | VLineDrawing
+  | CrossLineDrawing
   | TrendlineDrawing
   | ChannelDrawing
+  | RegTrendDrawing
+  | FlatChannelDrawing
+  | DisjointChannelDrawing
+  | PitchforkDrawing
   | FibDrawing
   | RectDrawing
   | PositionDrawing

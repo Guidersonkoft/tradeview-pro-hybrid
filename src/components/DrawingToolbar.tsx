@@ -1,20 +1,30 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   AlignJustify,
   ArrowDownRight,
   ArrowUpRight,
   ChevronRight,
+  Compass,
   Crosshair,
   Eye,
   EyeOff,
+  GitBranch,
   GitCommitHorizontal,
+  GitFork,
+  GitMerge,
+  Info,
   Lock,
   Magnet,
+  Maximize2,
   Minus,
   MoveRight,
+  Plus,
   Repeat,
   Ruler,
   SeparatorVertical,
+  SlidersHorizontal,
+  Split,
   Square,
   Star,
   Trash2,
@@ -47,6 +57,7 @@ interface SubTool {
   id: DrawingTool;
   label: string;
   shortcut?: string;
+  section?: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
@@ -72,30 +83,114 @@ const TOOL_GROUPS: ToolGroup[] = [
         id: 'trendline',
         label: 'Linha de Tendência',
         shortcut: 'Alt+T',
+        section: 'LINHAS',
         icon: TrendingUp,
       },
       {
-        id: 'hray',
-        label: 'Raio Horizontal',
-        shortcut: 'Alt+J',
-        icon: MoveRight,
+        id: 'ray',
+        label: 'Raio',
+        section: 'LINHAS',
+        icon: ArrowUpRight,
+      },
+      {
+        id: 'infoline',
+        label: 'Linha de Informações',
+        section: 'LINHAS',
+        icon: Info,
+      },
+      {
+        id: 'extline',
+        label: 'Linha Estendida',
+        section: 'LINHAS',
+        icon: Maximize2,
+      },
+      {
+        id: 'trendangle',
+        label: 'Ângulo de Tendência',
+        section: 'LINHAS',
+        icon: Compass,
       },
       {
         id: 'hline',
         label: 'Linha Horizontal',
         shortcut: 'Alt+H',
+        section: 'LINHAS',
         icon: Minus,
+      },
+      {
+        id: 'hray',
+        label: 'Raio Horizontal',
+        shortcut: 'Alt+J',
+        section: 'LINHAS',
+        icon: MoveRight,
       },
       {
         id: 'vline',
         label: 'Linha Vertical',
         shortcut: 'Alt+V',
+        section: 'LINHAS',
         icon: SeparatorVertical,
+      },
+      {
+        id: 'crossline',
+        label: 'Linha Cruzada',
+        shortcut: 'Alt+C',
+        section: 'LINHAS',
+        icon: Plus,
+      },
+      {
+        id: 'arrow',
+        label: 'Seta',
+        section: 'LINHAS',
+        icon: ArrowUpRight,
       },
       {
         id: 'channel',
         label: 'Canal Paralelo',
+        section: 'CANAIS',
         icon: GitCommitHorizontal,
+      },
+      {
+        id: 'regtrend',
+        label: 'Tendência de Regressão',
+        section: 'CANAIS',
+        icon: Activity,
+      },
+      {
+        id: 'flatchannel',
+        label: 'Topo / Fundo Plano',
+        section: 'CANAIS',
+        icon: SlidersHorizontal,
+      },
+      {
+        id: 'disjointchannel',
+        label: 'Canal Disjunto',
+        section: 'CANAIS',
+        icon: Split,
+      },
+      {
+        id: 'pitchfork',
+        label: 'Garfo (Pitchfork)',
+        section: 'GARFOS',
+        icon: GitFork,
+      },
+      {
+        id: 'schiff',
+        label: 'Garfo de Schiff',
+        section: 'GARFOS',
+        icon: GitBranch,
+      },
+      {
+        id: 'modschiff',
+        label: 'Garfo de Schiff Modificado',
+        section: 'GARFOS',
+        icon: GitMerge,
+      },
+      {
+        id: 'insidepitchfork',
+        label: 'Garfo Interno',
+        section: 'GARFOS',
+        icon: GitFork,
       },
     ],
   },
@@ -196,6 +291,18 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
     ? TOOL_GROUPS.find((g) => g.groupId === flyout.groupId) ?? null
     : null;
 
+  const computedFlyoutTop = flyout
+    ? Math.max(
+        42,
+        Math.min(
+          flyout.top - 4,
+          typeof window !== 'undefined' && openFlyoutGroup && openFlyoutGroup.items.length > 6
+            ? Math.max(42, window.innerHeight - 540)
+            : flyout.top - 4
+        )
+      )
+    : 42;
+
   return (
     <aside className="w-[46px] shrink-0 bg-[#000000] border-r border-[#24262b] flex flex-col items-center justify-between py-2 select-none z-20">
       {/* Main Grouped Tool Slots */}
@@ -216,7 +323,24 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
             <div key={group.groupId} className="relative w-full flex items-center">
               <button
                 type="button"
-                onClick={() => onSelectTool(currentToolId)}
+                onClick={(e) => {
+                  if (hasFlyout && isActive) {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setFlyout((prev) =>
+                      prev?.groupId === group.groupId
+                        ? null
+                        : { groupId: group.groupId, top: rect.top }
+                    );
+                  } else {
+                    onSelectTool(currentToolId);
+                  }
+                }}
+                onContextMenu={(e) => {
+                  if (!hasFlyout) return;
+                  e.preventDefault();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setFlyout({ groupId: group.groupId, top: rect.top });
+                }}
                 title={`${meta.label}${meta.shortcut ? ` (${meta.shortcut})` : ''}`}
                 className={`w-full h-8 rounded flex items-center justify-center transition-colors ${
                   isActive
@@ -244,7 +368,7 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
                     );
                   }}
                   title="Mais ferramentas"
-                  className="absolute right-0 top-1 bottom-1 w-2.5 flex items-center justify-center text-[#787b86] hover:text-[#d1d4dc]"
+                  className="absolute right-0 top-0 bottom-0 w-3 flex items-center justify-center text-[#787b86] hover:text-white"
                 >
                   <ChevronRight className="w-2.5 h-2.5" />
                 </button>
@@ -258,9 +382,9 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
           type="button"
           onClick={onZoomIn}
           title="Ampliar (Zoom In)"
-          className="w-full h-9 rounded flex items-center justify-center text-[#d1d4dc]/80 hover:text-white hover:bg-[#2a2e39] transition-colors"
+          className="w-full h-8 rounded flex items-center justify-center text-[#d1d4dc]/80 hover:text-white hover:bg-[#1a1c22] transition-colors"
         >
-          <ZoomIn className="w-[18px] h-[18px]" />
+          <ZoomIn className="w-[17px] h-[17px]" />
         </button>
       </div>
 
@@ -277,7 +401,7 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
           className={`w-full h-8 rounded flex items-center justify-center transition-colors ${
             magnetEnabled
               ? 'bg-[#2962ff]/20 text-[#2962ff]'
-              : 'text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#2a2e39]'
+              : 'text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#1a1c22]'
           }`}
         >
           <Magnet className="w-[17px] h-[17px]" />
@@ -294,7 +418,7 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
           className={`w-full h-8 rounded flex items-center justify-center transition-colors ${
             stayInDrawingMode
               ? 'bg-[#2962ff]/20 text-[#2962ff]'
-              : 'text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#2a2e39]'
+              : 'text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#1a1c22]'
           }`}
         >
           <Repeat className="w-[17px] h-[17px]" />
@@ -311,7 +435,7 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
           className={`w-full h-8 rounded flex items-center justify-center transition-colors ${
             drawingsLocked
               ? 'bg-[#f59e0b]/20 text-[#fbbf24]'
-              : 'text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#2a2e39]'
+              : 'text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#1a1c22]'
           }`}
         >
           {drawingsLocked ? (
@@ -324,13 +448,11 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
         <button
           type="button"
           onClick={onToggleDrawingsVisible}
-          title={
-            drawingsVisible ? 'Ocultar desenhos' : 'Mostrar desenhos'
-          }
+          title={drawingsVisible ? 'Ocultar desenhos' : 'Mostrar desenhos'}
           className={`w-full h-8 rounded flex items-center justify-center transition-colors ${
             !drawingsVisible
               ? 'bg-[#f59e0b]/15 text-[#fbbf24]'
-              : 'text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#2a2e39]'
+              : 'text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#1a1c22]'
           }`}
         >
           {drawingsVisible ? (
@@ -356,71 +478,86 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
         </button>
       </div>
 
-      {/* Fixed Flyout Sub-Menu (never clipped by overflow-hidden) */}
+      {/* Fixed Scrollable Flyout Sub-Menu with TradingView Section Headers */}
       {flyout && openFlyoutGroup && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          style={{ left: 48, top: Math.max(44, flyout.top - 4) }}
-          className="fixed z-50 w-56 bg-[#14161c] border border-[#26282e] rounded-md shadow-2xl py-1 text-xs"
+          style={{ left: 48, top: computedFlyoutTop }}
+          className="fixed z-50 w-64 max-h-[calc(100vh-56px)] overflow-y-auto bg-[#14161c] border border-[#26282e] rounded-md shadow-2xl py-1.5 text-xs"
         >
-          {openFlyoutGroup.items.map((item) => {
+          {openFlyoutGroup.items.map((item, idx) => {
             const Icon = item.icon;
             const active = activeTool === item.id;
             const starred = favoriteTools.includes(item.id);
-            return (
-              <div
-                key={item.id}
-                className={`px-2.5 py-1.5 flex items-center justify-between hover:bg-[#2a2e39] ${
-                  active ? 'bg-[#2962ff]/15' : ''
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSelectFromGroup(openFlyoutGroup.groupId, item.id)
-                  }
-                  className="flex-1 flex items-center gap-2.5 text-left"
-                >
-                  <Icon
-                    className={`w-4 h-4 ${
-                      active ? 'text-[#2962ff]' : 'text-[#d1d4dc]'
-                    }`}
-                  />
-                  <span
-                    className={
-                      active ? 'text-[#93c5fd] font-semibold' : 'text-[#d1d4dc]'
-                    }
-                  >
-                    {item.label}
-                  </span>
-                </button>
+            const prevSection =
+              idx > 0 ? openFlyoutGroup.items[idx - 1].section : undefined;
+            const showSection = item.section && item.section !== prevSection;
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {item.shortcut && (
-                    <span className="text-[10px] font-mono text-[#787b86]">
-                      {item.shortcut}
-                    </span>
-                  )}
+            return (
+              <React.Fragment key={item.id}>
+                {showSection && (
+                  <>
+                    {idx > 0 && <div className="my-1 border-t border-[#26282e]" />}
+                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#787b86]">
+                      {item.section}
+                    </div>
+                  </>
+                )}
+                <div
+                  className={`px-2.5 py-1.5 flex items-center justify-between hover:bg-[#22252c] ${
+                    active ? 'bg-[#2962ff]/18' : ''
+                  }`}
+                >
                   <button
                     type="button"
-                    onClick={() => onToggleFavoriteTool(item.id)}
-                    title={
-                      starred
-                        ? 'Remover da barra flutuante de favoritos'
-                        : 'Fixar nos favoritos'
+                    onClick={() =>
+                      handleSelectFromGroup(openFlyoutGroup.groupId, item.id)
                     }
-                    className="p-0.5 rounded hover:bg-[#131722]"
+                    className="flex-1 flex items-center gap-2.5 text-left min-w-0"
                   >
-                    <Star
-                      className={`w-3.5 h-3.5 ${
-                        starred
-                          ? 'text-[#f59e0b] fill-[#f59e0b]'
-                          : 'text-[#787b86]'
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        active ? 'text-[#2962ff]' : 'text-[#d1d4dc]'
                       }`}
                     />
+                    <span
+                      className={`truncate ${
+                        active
+                          ? 'text-[#93c5fd] font-semibold'
+                          : 'text-[#d1d4dc]'
+                      }`}
+                    >
+                      {item.label}
+                    </span>
                   </button>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {item.shortcut && (
+                      <span className="text-[10px] font-mono text-[#787b86]">
+                        {item.shortcut}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onToggleFavoriteTool(item.id)}
+                      title={
+                        starred
+                          ? 'Remover da barra flutuante de favoritos'
+                          : 'Fixar nos favoritos'
+                      }
+                      className="p-0.5 rounded hover:bg-[#131722]"
+                    >
+                      <Star
+                        className={`w-3.5 h-3.5 ${
+                          starred
+                            ? 'text-[#f59e0b] fill-[#f59e0b]'
+                            : 'text-[#787b86]'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
-              </div>
+              </React.Fragment>
             );
           })}
         </div>
