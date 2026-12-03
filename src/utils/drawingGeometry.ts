@@ -1,0 +1,276 @@
+import type { IChartApi, ISeriesApi, Logical, SeriesType, Time } from 'lightweight-charts';
+import { getAssetConfig } from '../data/assets';
+import { ChartDrawing } from '../types/market';
+
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  const projX = x1 + t * dx;
+  const projY = y1 + t * dy;
+  return Math.hypot(px - projX, py - projY);
+}
+
+function resolveX(
+  chart: IChartApi,
+  timeSec: number,
+  logicalFallback?: number
+): number | null {
+  const ts = chart.timeScale();
+  const c = ts.timeToCoordinate(timeSec as unknown as Time);
+  if (c !== null) return c;
+  if (logicalFallback !== undefined) {
+    const l = ts.logicalToCoordinate(logicalFallback as Logical);
+    if (l !== null) return l;
+  }
+  return null;
+}
+
+export function hitTestDrawings(
+  drawings: ChartDrawing[],
+  px: number,
+  py: number,
+  chart: IChartApi,
+  series: ISeriesApi<SeriesType>,
+  tolerance = 8
+): string | null {
+  for (let i = drawings.length - 1; i >= 0; i--) {
+    const d = drawings[i];
+    if (d.kind === 'hline') {
+      const y = series.priceToCoordinate(d.price);
+      if (y !== null && Math.abs(py - y) <= tolerance) return d.id;
+    } else if (d.kind === 'hray') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const y = series.priceToCoordinate(d.price);
+      if (y !== null && Math.abs(py - y) <= tolerance && (x1 === null || px >= x1 - tolerance)) {
+        return d.id;
+      }
+    } else if (d.kind === 'vline') {
+      const x = resolveX(chart, d.time, d.logical);
+      if (x !== null && Math.abs(px - x) <= tolerance) return d.id;
+    } else if (d.kind === 'trendline') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const y1 = series.priceToCoordinate(d.startPrice);
+      const y2 = series.priceToCoordinate(d.endPrice);
+      if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) {
+        if (pointToSegmentDist(px, py, x1, y1, x2, y2) <= tolerance) return d.id;
+      }
+    } else if (d.kind === 'channel') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const y1 = series.priceToCoordinate(d.startPrice);
+      const y2 = series.priceToCoordinate(d.endPrice);
+      const y3 = series.priceToCoordinate(d.startPrice + d.offsetPrice);
+      const y4 = series.priceToCoordinate(d.endPrice + d.offsetPrice);
+      if (
+        x1 !== null &&
+        x2 !== null &&
+        y1 !== null &&
+        y2 !== null &&
+        y3 !== null &&
+        y4 !== null
+      ) {
+        if (
+          pointToSegmentDist(px, py, x1, y1, x2, y2) <= tolerance ||
+          pointToSegmentDist(px, py, x1, y3, x2, y4) <= tolerance
+        ) {
+          return d.id;
+        }
+      }
+    } else if (d.kind === 'rect') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const y1 = series.priceToCoordinate(d.topPrice);
+      const y2 = series.priceToCoordinate(d.bottomPrice);
+      if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) {
+        const left = Math.min(x1, x2);
+        const right = Math.max(x1, x2);
+        const top = Math.min(y1, y2);
+        const bottom = Math.max(y1, y2);
+        if (
+          px >= left - tolerance &&
+          px <= right + tolerance &&
+          py >= top - tolerance &&
+          py <= bottom + tolerance
+        ) {
+          return d.id;
+        }
+      }
+    } else if (d.kind === 'fib' || d.kind === 'measure') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const y1 = series.priceToCoordinate(d.startPrice);
+      const y2 = series.priceToCoordinate(d.endPrice);
+      if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) {
+        const left = Math.min(x1, x2);
+        const right = Math.max(x1, x2);
+        const top = Math.min(y1, y2);
+        const bottom = Math.max(y1, y2);
+        if (
+          px >= left - tolerance &&
+          px <= right + tolerance &&
+          py >= top - tolerance &&
+          py <= bottom + tolerance
+        ) {
+          return d.id;
+        }
+      }
+    } else if (d.kind === 'long' || d.kind === 'short') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const yTp = series.priceToCoordinate(d.takeProfit);
+      const ySl = series.priceToCoordinate(d.stopLoss);
+      if (x1 !== null && x2 !== null && yTp !== null && ySl !== null) {
+        const left = Math.min(x1, x2);
+        const right = Math.max(left + 68, Math.max(x1, x2));
+        const top = Math.min(yTp, ySl);
+        const bottom = Math.max(yTp, ySl);
+        if (px >= left && px <= right && py >= top && py <= bottom) {
+          return d.id;
+        }
+      }
+    } else if (d.kind === 'text') {
+      const x = resolveX(chart, d.time, d.logical);
+      const y = series.priceToCoordinate(d.price);
+      if (x !== null && y !== null) {
+        if (px >= x - 4 && px <= x + 130 && Math.abs(py - y) <= 14) {
+          return d.id;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function translateDrawingByDelta(
+  d: ChartDrawing,
+  deltaPrice: number,
+  deltaTime: number,
+  deltaLogical: number,
+  decimals: number
+): ChartDrawing {
+  const r = (v: number) => Number(v.toFixed(decimals));
+  switch (d.kind) {
+    case 'hline':
+      return { ...d, price: r(d.price + deltaPrice) };
+    case 'hray':
+      return {
+        ...d,
+        price: r(d.price + deltaPrice),
+        startTime: Math.round(d.startTime + deltaTime),
+        startLogical:
+          d.startLogical !== undefined ? d.startLogical + deltaLogical : undefined,
+      };
+    case 'vline':
+      return {
+        ...d,
+        time: Math.round(d.time + deltaTime),
+        logical: d.logical !== undefined ? d.logical + deltaLogical : undefined,
+      };
+    case 'trendline':
+      return {
+        ...d,
+        startTime: Math.round(d.startTime + deltaTime),
+        endTime: Math.round(d.endTime + deltaTime),
+        startLogical:
+          d.startLogical !== undefined ? d.startLogical + deltaLogical : undefined,
+        endLogical:
+          d.endLogical !== undefined ? d.endLogical + deltaLogical : undefined,
+        startPrice: r(d.startPrice + deltaPrice),
+        endPrice: r(d.endPrice + deltaPrice),
+      };
+    case 'channel':
+      return {
+        ...d,
+        startTime: Math.round(d.startTime + deltaTime),
+        endTime: Math.round(d.endTime + deltaTime),
+        startLogical:
+          d.startLogical !== undefined ? d.startLogical + deltaLogical : undefined,
+        endLogical:
+          d.endLogical !== undefined ? d.endLogical + deltaLogical : undefined,
+        startPrice: r(d.startPrice + deltaPrice),
+        endPrice: r(d.endPrice + deltaPrice),
+      };
+    case 'rect':
+      return {
+        ...d,
+        startTime: Math.round(d.startTime + deltaTime),
+        endTime: Math.round(d.endTime + deltaTime),
+        startLogical:
+          d.startLogical !== undefined ? d.startLogical + deltaLogical : undefined,
+        endLogical:
+          d.endLogical !== undefined ? d.endLogical + deltaLogical : undefined,
+        topPrice: r(d.topPrice + deltaPrice),
+        bottomPrice: r(d.bottomPrice + deltaPrice),
+      };
+    case 'fib':
+    case 'measure':
+      return {
+        ...d,
+        startTime: Math.round(d.startTime + deltaTime),
+        endTime: Math.round(d.endTime + deltaTime),
+        startLogical:
+          d.startLogical !== undefined ? d.startLogical + deltaLogical : undefined,
+        endLogical:
+          d.endLogical !== undefined ? d.endLogical + deltaLogical : undefined,
+        startPrice: r(d.startPrice + deltaPrice),
+        endPrice: r(d.endPrice + deltaPrice),
+      };
+    case 'long':
+    case 'short':
+      return {
+        ...d,
+        startTime: Math.round(d.startTime + deltaTime),
+        endTime: Math.round(d.endTime + deltaTime),
+        startLogical:
+          d.startLogical !== undefined ? d.startLogical + deltaLogical : undefined,
+        endLogical:
+          d.endLogical !== undefined ? d.endLogical + deltaLogical : undefined,
+        entry: r(d.entry + deltaPrice),
+        stopLoss: r(d.stopLoss + deltaPrice),
+        takeProfit: r(d.takeProfit + deltaPrice),
+      };
+    case 'text':
+      return {
+        ...d,
+        time: Math.round(d.time + deltaTime),
+        logical: d.logical !== undefined ? d.logical + deltaLogical : undefined,
+        price: r(d.price + deltaPrice),
+      };
+  }
+}
+
+export function calculatePaperPnl(
+  symbol: string,
+  side: 'buy' | 'sell',
+  qty: number,
+  entryPrice: number,
+  currentPrice: number
+): number {
+  const asset = getAssetConfig(symbol);
+  const priceDiff =
+    side === 'buy' ? currentPrice - entryPrice : entryPrice - currentPrice;
+
+  switch (asset.category) {
+    case 'metal':
+      return priceDiff * qty * 100;
+    case 'forex':
+      return priceDiff * qty * 100000;
+    case 'forex_jpy':
+      return currentPrice > 0 ? (priceDiff * qty * 100000) / currentPrice : 0;
+    case 'futures':
+      return priceDiff * qty * asset.contractSize;
+    default:
+      return priceDiff * qty;
+  }
+}

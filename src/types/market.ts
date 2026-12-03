@@ -1,0 +1,388 @@
+export type AppMode = 'custom' | 'official';
+
+export type LayoutMode =
+  | '1'
+  | '2-split'
+  | '2-stack'
+  | '3-grid'
+  | '2x2'
+  | '3x2'
+  | '4x2';
+
+export type Timeframe =
+  | '1s'
+  | '5s'
+  | '10s'
+  | '15s'
+  | '30s'
+  | '1m'
+  | '3m'
+  | '5m'
+  | '15m'
+  | '30m'
+  | '1h'
+  | '2h'
+  | '4h'
+  | '1D'
+  | '1W';
+
+export type ChartStyle =
+  | 'candles'
+  | 'hollow'
+  | 'bars'
+  | 'heikin_ashi'
+  | 'line'
+  | 'area';
+
+export type PriceScaleModeKey = 'normal' | 'percentage' | 'logarithmic';
+
+export type RangePreset = '1D' | '5D' | '1M' | '3M' | '6M' | '1Y' | 'ALL';
+
+export type AssetCategory =
+  | 'metal'
+  | 'index'
+  | 'futures'
+  | 'forex'
+  | 'forex_jpy'
+  | 'crypto'
+  | 'etf';
+
+export interface AssetConfig {
+  symbol: string;
+  shortName: string;
+  displayName: string;
+  exchange: string;
+  twelveDataSymbol: string;
+  category: AssetCategory;
+  decimals: number;
+  tickSize: number;
+  contractSize: number;
+  pipSize: number;
+  unitLabel: string;
+  basePrice: number;
+  volatility: number;
+}
+
+export interface Candle {
+  time: number; // UTC Unix timestamp in seconds
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+}
+
+export type DataSourceStatus = 'live_ws' | 'live_rest' | 'demo';
+
+export interface PanelConfig {
+  id: string;
+  label: string;
+  symbol: string;
+  timeframe: Timeframe;
+}
+
+export interface OverlaySettings {
+  sessions: boolean;
+  crt: boolean;
+  fvg: boolean;
+  pdhl: boolean;
+  volume: boolean;
+  ema20: boolean;
+  ema50: boolean;
+  ema200: boolean;
+  bollinger: boolean;
+  vwap: boolean;
+  supertrend: boolean;
+  rsi: boolean;
+  macd: boolean;
+}
+
+export interface ChartAppearanceSettings {
+  presetId?: string;
+  showGrid: boolean;
+  showSymbolWatermark: boolean;
+  showBuySellButtons: boolean;
+  showCountdown: boolean;
+  bgType: 'solid' | 'gradient';
+  backgroundColor: string;
+  bgGradientEnd: string;
+  upColor: string;
+  downColor: string;
+  drawBorder: boolean;
+  borderUpColor: string;
+  borderDownColor: string;
+  drawWick: boolean;
+  wickUpColor: string;
+  wickDownColor: string;
+  gridColor: string;
+  scaleTextColor: string;
+  crosshairColor: string;
+}
+
+export type DrawingLineStyle = 'solid' | 'dashed' | 'dotted';
+
+export type DrawingTool =
+  | 'crosshair'
+  | 'trendline'
+  | 'hray'
+  | 'hline'
+  | 'vline'
+  | 'channel'
+  | 'fib'
+  | 'rect'
+  | 'long'
+  | 'short'
+  | 'measure'
+  | 'text';
+
+export interface HLineDrawing {
+  id: string;
+  kind: 'hline';
+  price: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface HRayDrawing {
+  id: string;
+  kind: 'hray';
+  startTime: number;
+  startLogical?: number;
+  price: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface VLineDrawing {
+  id: string;
+  kind: 'vline';
+  time: number;
+  logical?: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface TrendlineDrawing {
+  id: string;
+  kind: 'trendline';
+  startTime: number;
+  endTime: number;
+  startLogical?: number;
+  endLogical?: number;
+  startPrice: number;
+  endPrice: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface ChannelDrawing {
+  id: string;
+  kind: 'channel';
+  startTime: number;
+  endTime: number;
+  startLogical?: number;
+  endLogical?: number;
+  startPrice: number;
+  endPrice: number;
+  offsetPrice: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface FibDrawing {
+  id: string;
+  kind: 'fib';
+  startTime: number;
+  endTime: number;
+  startLogical?: number;
+  endLogical?: number;
+  startPrice: number;
+  endPrice: number;
+}
+
+export interface RectDrawing {
+  id: string;
+  kind: 'rect';
+  startTime: number;
+  endTime: number;
+  startLogical?: number;
+  endLogical?: number;
+  topPrice: number;
+  bottomPrice: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface PositionDrawing {
+  id: string;
+  kind: 'long' | 'short';
+  startTime: number;
+  endTime: number;
+  startLogical?: number;
+  endLogical?: number;
+  entry: number;
+  stopLoss: number;
+  takeProfit: number;
+}
+
+export interface MeasureDrawing {
+  id: string;
+  kind: 'measure';
+  startTime: number;
+  endTime: number;
+  startLogical?: number;
+  endLogical?: number;
+  startPrice: number;
+  endPrice: number;
+}
+
+export interface TextDrawing {
+  id: string;
+  kind: 'text';
+  time: number;
+  logical?: number;
+  price: number;
+  text: string;
+  color?: string;
+}
+
+export type ChartDrawing =
+  | HLineDrawing
+  | HRayDrawing
+  | VLineDrawing
+  | TrendlineDrawing
+  | ChannelDrawing
+  | FibDrawing
+  | RectDrawing
+  | PositionDrawing
+  | MeasureDrawing
+  | TextDrawing;
+
+export type SessionId = 'asia' | 'london' | 'newyork';
+
+export interface SessionStatus {
+  id: SessionId;
+  name: string;
+  shortLabel: string;
+  active: boolean;
+  utcWindow: string;
+  brtWindow: string;
+}
+
+export interface MarketSessionsSnapshot {
+  isAsiaActive: boolean;
+  sessions: SessionStatus[];
+  utcTime: string;
+  brtTime: string;
+}
+
+export interface SessionZone {
+  id: SessionId;
+  label: string;
+  startTime: number;
+  endTime: number;
+  color: string;
+  borderColor: string;
+}
+
+export interface CRTRange {
+  high: number;
+  low: number;
+  mid: number;
+  open: number;
+  close: number;
+  startTime: number;
+  endTime: number;
+  bias: 'bullish' | 'bearish';
+}
+
+export interface FVGZone {
+  id: string;
+  type: 'bullish' | 'bearish';
+  isInverted: boolean;
+  startTime: number;
+  invertedAt?: number;
+  endTime?: number;
+  top: number;
+  bottom: number;
+}
+
+export interface RiskSetupSync {
+  symbol: string;
+  side: 'long' | 'short';
+  entry: number;
+  stopLoss: number;
+  takeProfit: number;
+  timestamp: number;
+}
+
+export interface TickerSnapshot {
+  symbol: string;
+  price: number;
+  openPrice: number;
+  highPrice: number;
+  lowPrice: number;
+  changePercent: number;
+}
+
+export interface PriceAlert {
+  id: string;
+  symbol: string;
+  condition: 'above' | 'below';
+  price: number;
+  message: string;
+  active: boolean;
+  triggered: boolean;
+  triggeredAt?: number;
+  createdAt: number;
+}
+
+export interface TwelveDataSearchResult {
+  symbol: string;
+  instrument_name: string;
+  exchange: string;
+  instrument_type: string;
+  country?: string;
+}
+
+export interface PaperPosition {
+  id: string;
+  symbol: string;
+  side: 'buy' | 'sell';
+  qty: number;
+  entryPrice: number;
+  openedAt: number;
+}
+
+export interface PaperClosedTrade {
+  id: string;
+  symbol: string;
+  side: 'buy' | 'sell';
+  qty: number;
+  entryPrice: number;
+  exitPrice: number;
+  pnl: number;
+  openedAt: number;
+  closedAt: number;
+}
+
+export interface MultiChartSyncOptions {
+  symbol: boolean;
+  crosshair: boolean;
+  interval: boolean;
+}
+
+export type SidebarTab =
+  | 'watchlist'
+  | 'alerts'
+  | 'risk'
+  | 'objects'
+  | 'calendar';
+
+export type BottomTab = 'screener' | 'journal' | 'trading';
