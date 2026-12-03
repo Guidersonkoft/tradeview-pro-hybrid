@@ -2280,7 +2280,7 @@ export const CustomChartEngine = forwardRef<
         <div ref={chartContainerRef} className="h-full w-full" />
 
         {/* TradingView-style Transparent Top-Left Floating Legend + Buy/Sell Buttons */}
-        <div className="absolute top-2 left-3 right-16 pointer-events-none flex flex-col gap-1.5 z-10">
+        <div className="absolute top-2 left-3 right-16 md:right-[410px] pointer-events-none flex flex-col gap-1.5 z-10">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
             <div className="flex items-center gap-1.5 pointer-events-auto">
               {showMultiPaneControls ? (

@@ -93,8 +93,11 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
       { label: 'YTD', refSec: Math.min(nowSec - 86400, jan1Sec) },
       { label: '1Y', refSec: nowSec - 365 * 86400 },
     ];
+    const anchorNow = sampleContinuousSpot(activeAsset.symbol, nowSec);
+    const scaleRatio = anchorNow > 0 ? spotPrice / anchorNow : 1;
     return horizons.map((h) => {
-      const refSpot = sampleContinuousSpot(activeAsset.symbol, h.refSec);
+      const refSpot =
+        sampleContinuousSpot(activeAsset.symbol, h.refSec) * scaleRatio;
       const pct = refSpot > 0 ? ((spotPrice - refSpot) / refSpot) * 100 : 0;
       return {
         label: h.label,

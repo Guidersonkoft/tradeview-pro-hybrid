@@ -1034,9 +1034,9 @@ export function App() {
             </div>
           </main>
 
-          {/* TradingView Floating Favorites Drawing Bar (Top-Center like reference) */}
+          {/* TradingView Floating Favorites Drawing Bar (Top-Right near Price Scale like reference) */}
           {favoriteTools.length > 0 && (
-            <div className="hidden sm:flex absolute top-2 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)] bg-[#1e222d]/95 border border-[#2a2e39] rounded-md shadow-2xl px-1.5 py-1 items-center gap-0.5 backdrop-blur-sm">
+            <div className="hidden md:flex absolute top-2 right-[74px] z-20 max-w-[calc(100%-90px)] bg-[#1e222d]/95 border border-[#2a2e39] rounded-md shadow-2xl px-1 py-1 items-center gap-0.5 backdrop-blur-sm">
               <span className="text-[#787b86] px-0.5 flex items-center">
                 <GripVertical className="w-3 h-3" />
               </span>
@@ -1053,7 +1053,7 @@ export function App() {
                         type="button"
                         onClick={() => setActiveTool(toolId)}
                         title={meta.label}
-                        className={`w-7 h-7 rounded flex items-center justify-center shrink-0 transition-colors ${
+                        className={`w-6 h-6 rounded flex items-center justify-center shrink-0 transition-colors ${
                           active
                             ? 'bg-[#2962ff]/25 text-[#2962ff]'
                             : 'text-[#d1d4dc] hover:bg-[#2a2e39]'
