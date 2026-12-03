@@ -219,16 +219,25 @@ export interface RealtimeSubscriptionOptions {
 }
 
 const TIMEFRAME_TO_BINANCE: Partial<Record<Timeframe, string>> = {
+  '1s': '1s',
+  '5s': '1s',
+  '10s': '1s',
+  '15s': '1s',
+  '30s': '1s',
+  '45s': '1s',
   '1m': '1m',
   '3m': '3m',
   '5m': '5m',
   '15m': '15m',
   '30m': '30m',
+  '45m': '15m',
   '1h': '1h',
   '2h': '2h',
+  '3h': '1h',
   '4h': '4h',
   '1D': '1d',
   '1W': '1w',
+  '1M': '1M',
 };
 
 function getBinanceSpotSymbol(symbol: string): string | null {
@@ -407,14 +416,20 @@ class MarketDataService {
       const binanceInterval = TIMEFRAME_TO_BINANCE[timeframe];
       if (binanceSym && binanceInterval) {
         try {
+          const needsResample =
+            binanceInterval !== timeframe &&
+            timeframe !== '1D' &&
+            timeframe !== '1W' &&
+            timeframe !== '1M';
+          const limit = needsResample ? 1000 : 300;
           const url = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(
             binanceSym
-          )}&interval=${encodeURIComponent(binanceInterval)}&limit=300`;
+          )}&interval=${encodeURIComponent(binanceInterval)}&limit=${limit}`;
           const res = await fetch(url);
           if (res.ok) {
             const rows: unknown = await res.json();
             if (Array.isArray(rows) && rows.length >= 10) {
-              const candles: Candle[] = rows
+              let candles: Candle[] = rows
                 .map((row) => {
                   if (!Array.isArray(row) || row.length < 6) return null;
                   const time = Math.floor(Number(row[0]) / 1000);
@@ -444,7 +459,11 @@ class MarketDataService {
                 .filter((c): c is Candle => c !== null)
                 .sort((a, b) => a.time - b.time);
 
-              if (candles.length >= 10) {
+              if (needsResample && candles.length > 0) {
+                candles = resampleCandles(candles, TIMEFRAME_SECONDS[timeframe]);
+              }
+
+              if (candles.length >= 8) {
                 this.sharedLiveSpot.set(
                   asset.symbol,
                   candles[candles.length - 1].close
@@ -567,8 +586,8 @@ class MarketDataService {
       }
 
       let candles = Array.from(dedup.values()).sort((a, b) => a.time - b.time);
-      if (timeframe === '3m') {
-        candles = resampleCandles(candles, 180);
+      if (timeframe === '3m' || timeframe === '3h') {
+        candles = resampleCandles(candles, TIMEFRAME_SECONDS[timeframe]);
       }
 
       if (candles.length < 10) {
@@ -681,7 +700,7 @@ class MarketDataService {
       onStatusChange?.('demo', statusNote);
       const isSec = isSecondsTimeframe(timeframe);
       const tickSigma = asset.basePrice * asset.volatility * (isSec ? 0.032 : 0.055);
-      const intervalMs = isSec ? 350 : 850;
+      const intervalMs = isSec ? 250 : 850;
 
       demoIntervalId = window.setInterval(() => {
         if (disposed) return;

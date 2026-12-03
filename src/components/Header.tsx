@@ -396,11 +396,16 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {tfOpen && (
-            <div className="absolute left-0 top-9 w-60 bg-[#1e222d] border border-[#2a2e39] rounded-md shadow-2xl py-1.5 z-50 max-h-[420px] overflow-y-auto">
+            <div className="absolute left-0 top-9 w-60 bg-[#14161c] border border-[#26282e] rounded-md shadow-2xl py-1.5 z-50 max-h-[440px] overflow-y-auto">
               {TIMEFRAME_GROUPS.map((group) => (
                 <div key={group.label} className="py-1">
                   <div className="px-3 py-0.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#787b86]">
                     <span>{group.label}</span>
+                    {group.badge && (
+                      <span className="px-1.5 py-0.2 rounded bg-[#089981]/20 text-[#34d399] text-[9px] font-bold">
+                        {group.badge}
+                      </span>
+                    )}
                   </div>
                   {group.items.map((tf) => {
                     const active = activeTimeframe === tf;

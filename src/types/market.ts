@@ -15,16 +15,20 @@ export type Timeframe =
   | '10s'
   | '15s'
   | '30s'
+  | '45s'
   | '1m'
   | '3m'
   | '5m'
   | '15m'
   | '30m'
+  | '45m'
   | '1h'
   | '2h'
+  | '3h'
   | '4h'
   | '1D'
-  | '1W';
+  | '1W'
+  | '1M';
 
 export type ChartStyle =
   | 'candles'
@@ -151,11 +155,38 @@ export type DrawingTool =
   | 'modschiff'
   | 'insidepitchfork'
   | 'fib'
+  | 'fibext'
+  | 'fibchannel'
+  | 'fibtime'
+  | 'fibfan'
+  | 'fibcircles'
+  | 'fibarcs'
+  | 'gannbox'
+  | 'gannsquare'
+  | 'gannfan'
   | 'rect'
+  | 'rotatedrect'
+  | 'ellipse'
+  | 'triangle'
+  | 'arc'
+  | 'path'
+  | 'brush'
+  | 'highlighter'
+  | 'xabcd'
+  | 'headshoulders'
+  | 'elliottimpulse'
+  | 'elliottabc'
+  | 'text'
+  | 'callout'
+  | 'pricelabel'
+  | 'arrowup'
+  | 'arrowdown'
   | 'long'
   | 'short'
-  | 'measure'
-  | 'text';
+  | 'pricerange'
+  | 'daterange'
+  | 'datepricerange'
+  | 'measure';
 
 export interface HLineDrawing {
   id: string;
@@ -295,15 +326,85 @@ export interface PitchforkDrawing {
   lineWidth?: number;
 }
 
+export interface AnchorVertex {
+  time: number;
+  logical?: number;
+  price: number;
+}
+
 export interface FibDrawing {
   id: string;
-  kind: 'fib';
+  kind:
+    | 'fib'
+    | 'fibtime'
+    | 'fibfan'
+    | 'fibcircles'
+    | 'fibarcs'
+    | 'gannbox'
+    | 'gannsquare'
+    | 'gannfan'
+    | 'ellipse'
+    | 'pricerange'
+    | 'daterange'
+    | 'datepricerange';
   startTime: number;
   endTime: number;
   startLogical?: number;
   endLogical?: number;
   startPrice: number;
   endPrice: number;
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface MultiPointDrawing {
+  id: string;
+  kind:
+    | 'fibext'
+    | 'fibchannel'
+    | 'rotatedrect'
+    | 'triangle'
+    | 'arc'
+    | 'path'
+    | 'xabcd'
+    | 'headshoulders'
+    | 'elliottimpulse'
+    | 'elliottabc';
+  points: AnchorVertex[];
+  color?: string;
+  lineStyle?: DrawingLineStyle;
+  lineWidth?: number;
+}
+
+export interface FreehandDrawing {
+  id: string;
+  kind: 'brush' | 'highlighter';
+  points: AnchorVertex[];
+  color?: string;
+  lineWidth?: number;
+}
+
+export interface CalloutDrawing {
+  id: string;
+  kind: 'callout';
+  anchorTime: number;
+  anchorLogical?: number;
+  anchorPrice: number;
+  boxTime: number;
+  boxLogical?: number;
+  boxPrice: number;
+  text: string;
+  color?: string;
+}
+
+export interface MarkerDrawing {
+  id: string;
+  kind: 'pricelabel' | 'arrowup' | 'arrowdown';
+  time: number;
+  logical?: number;
+  price: number;
+  color?: string;
 }
 
 export interface RectDrawing {
@@ -365,6 +466,10 @@ export type ChartDrawing =
   | DisjointChannelDrawing
   | PitchforkDrawing
   | FibDrawing
+  | MultiPointDrawing
+  | FreehandDrawing
+  | CalloutDrawing
+  | MarkerDrawing
   | RectDrawing
   | PositionDrawing
   | MeasureDrawing

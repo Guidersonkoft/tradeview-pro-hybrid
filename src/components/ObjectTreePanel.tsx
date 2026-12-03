@@ -1,8 +1,14 @@
 import React from 'react';
 import {
   Activity,
+  ArrowDown,
   ArrowDownRight,
+  ArrowUp,
   ArrowUpRight,
+  Box,
+  Calendar,
+  CalendarClock,
+  Circle,
   Compass,
   Eye,
   EyeOff,
@@ -10,18 +16,32 @@ import {
   GitCommitHorizontal,
   GitFork,
   GitMerge,
+  Grid,
+  Highlighter,
   Info,
   Maximize2,
+  MessageSquare,
   Minus,
   MoveRight,
+  MoveVertical,
+  Paintbrush,
+  Percent,
   Plus,
+  Orbit,
+  RotateCw,
+  Route,
   Ruler,
   SlidersHorizontal,
+  Spline,
   Split,
   Square,
+  Tag,
   Trash2,
   TrendingUp,
+  Triangle,
   Type,
+  Waves,
+  Waypoints,
 } from 'lucide-react';
 import { formatPrice, getAssetConfig } from '../data/assets';
 import { ChartDrawing, OverlaySettings } from '../types/market';
@@ -217,6 +237,189 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
         return {
           icon: SlidersHorizontal,
           title: 'Retração de Fibonacci',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'fibext':
+        return {
+          icon: Percent,
+          title: 'Extensão Fib (Tendência)',
+          detail: `${d.points.length} pivôs`,
+        };
+      case 'fibchannel':
+        return {
+          icon: SlidersHorizontal,
+          title: 'Canal de Fibonacci',
+          detail: `${d.points.length} pontos`,
+        };
+      case 'fibtime':
+        return {
+          icon: SlidersHorizontal,
+          title: 'Fuso Horário Fib',
+          detail: `${formatPrice(d.startPrice, asset.decimals)}`,
+        };
+      case 'fibfan':
+        return {
+          icon: GitBranch,
+          title: 'Leque de Resistência Fib',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'fibcircles':
+        return {
+          icon: Circle,
+          title: 'Círculos de Fibonacci',
+          detail: `${formatPrice(d.startPrice, asset.decimals)}`,
+        };
+      case 'fibarcs':
+        return {
+          icon: Orbit,
+          title: 'Arcos de Fibonacci',
+          detail: `${formatPrice(d.endPrice, asset.decimals)}`,
+        };
+      case 'gannbox':
+        return {
+          icon: Box,
+          title: 'Caixa de Gann',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'gannsquare':
+        return {
+          icon: Grid,
+          title: 'Quadrado de Gann',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'gannfan':
+        return {
+          icon: GitMerge,
+          title: 'Leque de Gann',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'ellipse':
+        return {
+          icon: Circle,
+          title: 'Elipse / Círculo',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} – ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'rotatedrect':
+        return {
+          icon: RotateCw,
+          title: 'Retângulo Rotacionado',
+          detail: `${d.points.length} vértices`,
+        };
+      case 'triangle':
+        return {
+          icon: Triangle,
+          title: 'Triângulo',
+          detail: `${d.points.length} vértices`,
+        };
+      case 'arc':
+        return {
+          icon: Spline,
+          title: 'Arco / Curva',
+          detail: `${d.points.length} pontos`,
+        };
+      case 'path':
+        return {
+          icon: Route,
+          title: 'Caminho (Path)',
+          detail: `${d.points.length} pontos`,
+        };
+      case 'brush':
+        return {
+          icon: Paintbrush,
+          title: 'Pincel Livre',
+          detail: `${d.points.length} pts`,
+        };
+      case 'highlighter':
+        return {
+          icon: Highlighter,
+          title: 'Marca-Texto',
+          detail: `${d.points.length} pts`,
+        };
+      case 'xabcd':
+        return {
+          icon: Waypoints,
+          title: 'Padrão XABCD',
+          detail: `${d.points.length} pivôs`,
+        };
+      case 'headshoulders':
+        return {
+          icon: Activity,
+          title: 'Ombro-Cabeça-Ombro',
+          detail: `${d.points.length} pivôs`,
+        };
+      case 'elliottimpulse':
+        return {
+          icon: Waves,
+          title: 'Impulso de Elliott (12345)',
+          detail: `${d.points.length} ondas`,
+        };
+      case 'elliottabc':
+        return {
+          icon: Waves,
+          title: 'Correção de Elliott (ABC)',
+          detail: `${d.points.length} ondas`,
+        };
+      case 'callout':
+        return {
+          icon: MessageSquare,
+          title: 'Balão de Texto',
+          detail: d.text,
+        };
+      case 'pricelabel':
+        return {
+          icon: Tag,
+          title: 'Etiqueta de Preço',
+          detail: formatPrice(d.price, asset.decimals),
+        };
+      case 'arrowup':
+        return {
+          icon: ArrowUp,
+          title: 'Seta Alta ↑',
+          detail: formatPrice(d.price, asset.decimals),
+        };
+      case 'arrowdown':
+        return {
+          icon: ArrowDown,
+          title: 'Seta Baixa ↓',
+          detail: formatPrice(d.price, asset.decimals),
+        };
+      case 'pricerange':
+        return {
+          icon: MoveVertical,
+          title: 'Intervalo de Preços',
+          detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
+            d.endPrice,
+            asset.decimals
+          )}`,
+        };
+      case 'daterange':
+        return {
+          icon: Calendar,
+          title: 'Intervalo de Datas',
+          detail: `${Math.abs(d.endTime - d.startTime)}s`,
+        };
+      case 'datepricerange':
+        return {
+          icon: CalendarClock,
+          title: 'Intervalo Data e Preço',
           detail: `${formatPrice(d.startPrice, asset.decimals)} → ${formatPrice(
             d.endPrice,
             asset.decimals

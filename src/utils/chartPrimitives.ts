@@ -31,15 +31,56 @@ export interface OverlayRenderState {
   pipSize: number;
 }
 
-const FIB_LEVELS: { ratio: number; color: string; bg: string }[] = [
-  { ratio: 0, color: '#787b86', bg: 'rgba(120, 123, 134, 0.06)' },
+const FIB_LEVELS: { ratio: number; tag?: string; color: string; bg: string }[] = [
+  { ratio: 0, color: '#787b86', bg: 'rgba(120, 123, 134, 0.05)' },
   { ratio: 0.236, color: '#f23645', bg: 'rgba(242, 54, 69, 0.06)' },
   { ratio: 0.382, color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.06)' },
   { ratio: 0.5, color: '#089981', bg: 'rgba(8, 153, 129, 0.07)' },
-  { ratio: 0.618, color: '#2962ff', bg: 'rgba(41, 98, 255, 0.08)' },
-  { ratio: 0.786, color: '#a855f7', bg: 'rgba(168, 85, 247, 0.06)' },
+  { ratio: 0.618, color: '#2962ff', bg: 'rgba(41, 98, 255, 0.09)' },
+  { ratio: 0.705, tag: '0.705 OTE', color: '#0ea5e9', bg: 'rgba(14, 165, 233, 0.09)' },
+  { ratio: 0.786, color: '#a855f7', bg: 'rgba(168, 85, 247, 0.07)' },
   { ratio: 1, color: '#787b86', bg: 'rgba(120, 123, 134, 0.05)' },
+  { ratio: 1.272, color: '#ec4899', bg: 'rgba(236, 72, 153, 0.05)' },
+  { ratio: 1.618, color: '#ef4444', bg: 'rgba(239, 68, 68, 0.05)' },
 ];
+
+const FIB_EXT_RATIOS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618, 2.618];
+const FIB_TIME_NUMS = [0, 1, 2, 3, 5, 8, 13, 21, 34, 55];
+const FIB_CIRCLE_RATIOS = [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618];
+const GANN_DIVS = [0, 0.25, 0.382, 0.5, 0.618, 0.75, 1];
+const GANN_SLOPES: { ratio: number; label: string; color: string }[] = [
+  { ratio: 8, label: '8/1', color: '#f23645' },
+  { ratio: 4, label: '4/1', color: '#f59e0b' },
+  { ratio: 3, label: '3/1', color: '#eab308' },
+  { ratio: 2, label: '2/1', color: '#089981' },
+  { ratio: 1, label: '1/1', color: '#2962ff' },
+  { ratio: 0.5, label: '1/2', color: '#0ea5e9' },
+  { ratio: 0.3333, label: '1/3', color: '#a855f7' },
+  { ratio: 0.25, label: '1/4', color: '#ec4899' },
+  { ratio: 0.125, label: '1/8', color: '#787b86' },
+];
+
+function drawBadgeCircle(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  label: string,
+  fill: string
+) {
+  ctx.save();
+  ctx.font = '700 10px -apple-system, BlinkMacSystemFont, sans-serif';
+  const w = Math.max(18, ctx.measureText(label).width + 10);
+  const h = 16;
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - h / 2, w, h, 8);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x, y + 0.5);
+  ctx.restore();
+}
 
 function getLineDash(style?: DrawingLineStyle): number[] {
   if (style === 'dashed') return [6, 4];
@@ -853,7 +894,7 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           if (x1 === null || x2 === null) continue;
 
           const left = Math.min(x1, x2);
-          const right = Math.max(left + 80, Math.max(x1, x2));
+          const right = Math.max(left + 90, Math.max(x1, x2));
           const delta = d.endPrice - d.startPrice;
 
           const yStart = this.series.priceToCoordinate(d.startPrice);
@@ -890,16 +931,713 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
               }
             }
 
-            ctx.strokeStyle = lvl.color;
-            ctx.lineWidth = 1;
+            const strokeCol = d.color ?? lvl.color;
+            ctx.strokeStyle = strokeCol;
+            ctx.lineWidth = d.lineWidth ?? 1;
+            ctx.setLineDash(getLineDash(d.lineStyle));
             ctx.beginPath();
             ctx.moveTo(left, y);
             ctx.lineTo(right, y);
             ctx.stroke();
+            ctx.setLineDash([]);
 
-            const tag = `${lvl.ratio} (${levelPrice.toFixed(decimals)})`;
-            ctx.fillStyle = lvl.color;
+            const tag = `${lvl.tag ?? lvl.ratio} (${levelPrice.toFixed(decimals)})`;
+            ctx.fillStyle = d.color ? '#131722' : lvl.color;
             ctx.fillText(tag, left + 4, y - 3);
+          }
+
+          if (isSelected && yStart !== null && yEnd !== null) {
+            drawAnchorHandle(ctx, x1, yStart, d.color ?? '#2962ff');
+            drawAnchorHandle(ctx, x2, yEnd, d.color ?? '#2962ff');
+          }
+        } else if (d.kind === 'fibext' && d.points.length >= 3) {
+          const [p0, p1, p2] = d.points;
+          const x0 = this.resolveX(p0.time, p0.logical);
+          const x1 = this.resolveX(p1.time, p1.logical);
+          const x2 = this.resolveX(p2.time, p2.logical);
+          const y0 = this.series.priceToCoordinate(p0.price);
+          const y1 = this.series.priceToCoordinate(p1.price);
+          const y2 = this.series.priceToCoordinate(p2.price);
+          if (
+            x0 === null ||
+            x1 === null ||
+            x2 === null ||
+            y0 === null ||
+            y1 === null ||
+            y2 === null
+          ) {
+            continue;
+          }
+
+          ctx.strokeStyle = 'rgba(120, 123, 134, 0.65)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const wave = p1.price - p0.price;
+          const left = x2;
+          const right = Math.max(left + 150, Math.min(width - 75, left + 260));
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+
+          for (let i = 0; i < FIB_EXT_RATIOS.length; i++) {
+            const ratio = FIB_EXT_RATIOS[i];
+            const lvlPrice = p2.price + wave * ratio;
+            const y = this.series.priceToCoordinate(lvlPrice);
+            if (y === null) continue;
+            const col = d.color ?? (ratio === 1.618 ? '#f23645' : ratio === 1 ? '#2962ff' : '#089981');
+            ctx.strokeStyle = col;
+            ctx.lineWidth = d.lineWidth ?? 1;
+            ctx.setLineDash(getLineDash(d.lineStyle));
+            ctx.beginPath();
+            ctx.moveTo(left, y);
+            ctx.lineTo(right, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = col;
+            ctx.fillText(`${ratio} (${lvlPrice.toFixed(decimals)})`, left + 4, y - 3);
+          }
+
+          if (isSelected) {
+            drawAnchorHandle(ctx, x0, y0, d.color ?? '#2962ff');
+            drawAnchorHandle(ctx, x1, y1, d.color ?? '#2962ff');
+            drawAnchorHandle(ctx, x2, y2, d.color ?? '#2962ff');
+          }
+        } else if (d.kind === 'fibchannel' && d.points.length >= 3) {
+          const [p0, p1, p2] = d.points;
+          const x0 = this.resolveX(p0.time, p0.logical);
+          const x1 = this.resolveX(p1.time, p1.logical);
+          const x2 = this.resolveX(p2.time, p2.logical);
+          const y0 = this.series.priceToCoordinate(p0.price);
+          const y1 = this.series.priceToCoordinate(p1.price);
+          const y2 = this.series.priceToCoordinate(p2.price);
+          if (
+            x0 === null ||
+            x1 === null ||
+            x2 === null ||
+            y0 === null ||
+            y1 === null ||
+            y2 === null
+          ) {
+            continue;
+          }
+
+          const spanL = (p1.logical ?? 1) - (p0.logical ?? 0);
+          const ratio =
+            Math.abs(spanL) > 0.001
+              ? ((p2.logical ?? 0) - (p0.logical ?? 0)) / spanL
+              : 0;
+          const baseAt2 = p0.price + (p1.price - p0.price) * ratio;
+          const fullOffset = p2.price - baseAt2;
+          const color = d.color ?? '#2962ff';
+
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+          for (const r of [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618]) {
+            const ya = this.series.priceToCoordinate(p0.price + fullOffset * r);
+            const yb = this.series.priceToCoordinate(p1.price + fullOffset * r);
+            if (ya === null || yb === null) continue;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = r === 0 || r === 1 ? (d.lineWidth ?? 1.5) : 1;
+            ctx.setLineDash(r === 0 || r === 1 ? getLineDash(d.lineStyle) : [4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(x0, ya);
+            ctx.lineTo(x1, yb);
+            ctx.stroke();
+            ctx.fillStyle = color;
+            ctx.fillText(`${r}`, x1 + 4, yb + 3);
+          }
+          ctx.setLineDash([]);
+          if (isSelected) {
+            drawAnchorHandle(ctx, x0, y0, color);
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
+          }
+        } else if (d.kind === 'fibtime') {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          if (x1 === null || x2 === null) continue;
+          const stepPx = x2 - x1;
+          const color = d.color ?? '#2962ff';
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+
+          for (const num of FIB_TIME_NUMS) {
+            const tx = x1 + stepPx * num;
+            if (tx < -10 || tx > width + 10) continue;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = d.lineWidth ?? 1;
+            ctx.setLineDash(num <= 1 ? [] : getLineDash(d.lineStyle ?? 'dashed'));
+            ctx.beginPath();
+            ctx.moveTo(tx, 0);
+            ctx.lineTo(tx, height);
+            ctx.stroke();
+            ctx.fillStyle = color;
+            ctx.fillText(`${num}`, tx + 3, 18);
+          }
+          ctx.setLineDash([]);
+          if (isSelected) {
+            drawAnchorHandle(ctx, x1, height * 0.5, color);
+            drawAnchorHandle(ctx, x2, height * 0.5, color);
+          }
+        } else if (d.kind === 'fibfan') {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          const y1 = this.series.priceToCoordinate(d.startPrice);
+          const y2 = this.series.priceToCoordinate(d.endPrice);
+          if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+          const color = d.color ?? '#2962ff';
+          const dy = y2 - y1;
+          const dx = x2 - x1;
+
+          ctx.strokeStyle = 'rgba(120, 123, 134, 0.5)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+          for (const r of [0.236, 0.382, 0.5, 0.618, 0.786, 1]) {
+            const ry = y1 + dy * r;
+            const endYRay = extendRayToBounds(x1, y1, x2, ry, width, height);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = d.lineWidth ?? 1;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(endYRay.x, endYRay.y);
+            ctx.stroke();
+            ctx.fillStyle = color;
+            ctx.fillText(`${r}`, x2 + 4, ry + 3);
+
+            const rx = x1 + dx * r;
+            const endXRay = extendRayToBounds(x1, y1, rx, y2, width, height);
+            ctx.strokeStyle = hexToFillRgba(color, 0.65);
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(endXRay.x, endXRay.y);
+            ctx.stroke();
+          }
+
+          if (isSelected) {
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
+          }
+        } else if (d.kind === 'fibcircles') {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          const y1 = this.series.priceToCoordinate(d.startPrice);
+          const y2 = this.series.priceToCoordinate(d.endPrice);
+          if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+          const rxBase = Math.max(8, Math.abs(x2 - x1));
+          const ryBase = Math.max(8, Math.abs(y2 - y1));
+          const color = d.color ?? '#2962ff';
+
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+          for (const r of FIB_CIRCLE_RATIOS) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = r === 1 ? (d.lineWidth ?? 1.5) : 1;
+            ctx.setLineDash(r === 1 ? [] : [4, 3]);
+            ctx.beginPath();
+            ctx.ellipse(x1, y1, rxBase * r, ryBase * r, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = color;
+            ctx.fillText(`${r}`, x1 + 4, y1 - ryBase * r - 3);
+          }
+          ctx.setLineDash([]);
+          if (isSelected) {
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
+          }
+        } else if (d.kind === 'fibarcs') {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          const y1 = this.series.priceToCoordinate(d.startPrice);
+          const y2 = this.series.priceToCoordinate(d.endPrice);
+          if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+          const radiusBase = Math.max(12, Math.hypot(x2 - x1, y2 - y1));
+          const color = d.color ?? '#2962ff';
+
+          ctx.strokeStyle = 'rgba(120, 123, 134, 0.55)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+          const upArc = y2 >= y1;
+          for (const r of [0.236, 0.382, 0.5, 0.618, 0.786, 1]) {
+            const rad = radiusBase * r;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = r === 1 ? (d.lineWidth ?? 1.5) : 1;
+            ctx.beginPath();
+            ctx.arc(x2, y2, rad, upArc ? Math.PI : 0, upArc ? Math.PI * 2 : Math.PI);
+            ctx.stroke();
+            ctx.fillStyle = color;
+            ctx.fillText(`${r}`, x2 + 4, upArc ? y2 - rad - 3 : y2 + rad + 11);
+          }
+
+          if (isSelected) {
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
+          }
+        } else if (d.kind === 'gannbox' || d.kind === 'gannsquare') {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          const y1 = this.series.priceToCoordinate(d.startPrice);
+          const y2 = this.series.priceToCoordinate(d.endPrice);
+          if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+          const left = Math.min(x1, x2);
+          const topY = Math.min(y1, y2);
+          const boxW = Math.max(12, Math.abs(x2 - x1));
+          const boxH = Math.max(12, Math.abs(y2 - y1));
+          const color = d.color ?? '#2962ff';
+
+          ctx.fillStyle = hexToFillRgba(color, 0.08);
+          ctx.fillRect(left, topY, boxW, boxH);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.25;
+          ctx.strokeRect(left, topY, boxW, boxH);
+
+          ctx.font = '600 9px ui-monospace, SFMono-Regular, monospace';
+          ctx.lineWidth = 0.9;
+          for (const div of GANN_DIVS) {
+            if (div > 0 && div < 1) {
+              const gx = left + boxW * div;
+              const gy = topY + boxH * div;
+              ctx.strokeStyle = hexToFillRgba(color, 0.5);
+              ctx.beginPath();
+              ctx.moveTo(gx, topY);
+              ctx.lineTo(gx, topY + boxH);
+              ctx.moveTo(left, gy);
+              ctx.lineTo(left + boxW, gy);
+              ctx.stroke();
+              ctx.fillStyle = color;
+              ctx.fillText(`${div}`, left + 3, gy - 2);
+            }
+          }
+
+          // Gann diagonals / arcs
+          ctx.strokeStyle = hexToFillRgba(color, 0.75);
+          ctx.beginPath();
+          ctx.moveTo(left, topY + boxH);
+          ctx.lineTo(left + boxW, topY);
+          ctx.moveTo(left, topY);
+          ctx.lineTo(left + boxW, topY + boxH);
+          ctx.stroke();
+
+          if (d.kind === 'gannsquare') {
+            ctx.beginPath();
+            ctx.ellipse(
+              left + boxW / 2,
+              topY + boxH / 2,
+              boxW / 2,
+              boxH / 2,
+              0,
+              0,
+              Math.PI * 2
+            );
+            ctx.stroke();
+          }
+
+          if (isSelected) {
+            drawAnchorHandle(ctx, left, topY, color);
+            drawAnchorHandle(ctx, left + boxW, topY + boxH, color);
+          }
+        } else if (d.kind === 'gannfan') {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          const y1 = this.series.priceToCoordinate(d.startPrice);
+          const y2 = this.series.priceToCoordinate(d.endPrice);
+          if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+          const dx = Math.abs(x2 - x1) < 2 ? 40 : x2 - x1;
+          const dy = y2 - y1;
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+
+          for (const g of GANN_SLOPES) {
+            const tx = x1 + dx;
+            const ty = y1 + dy * g.ratio;
+            const end = extendRayToBounds(x1, y1, tx, ty, width, height);
+            ctx.strokeStyle = d.color ?? g.color;
+            ctx.lineWidth = g.ratio === 1 ? (d.lineWidth ?? 1.75) : 1;
+            ctx.setLineDash(getLineDash(d.lineStyle));
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(end.x, end.y);
+            ctx.stroke();
+            ctx.fillStyle = d.color ?? g.color;
+            ctx.fillText(g.label, tx + 4, ty - 2);
+          }
+          ctx.setLineDash([]);
+          if (isSelected) {
+            drawAnchorHandle(ctx, x1, y1, d.color ?? '#2962ff');
+            drawAnchorHandle(ctx, x2, y2, d.color ?? '#2962ff');
+          }
+        } else if (d.kind === 'ellipse') {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          const y1 = this.series.priceToCoordinate(d.startPrice);
+          const y2 = this.series.priceToCoordinate(d.endPrice);
+          if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+          const cx = (x1 + x2) / 2;
+          const cy = (y1 + y2) / 2;
+          const rx = Math.max(6, Math.abs(x2 - x1) / 2);
+          const ry = Math.max(6, Math.abs(y2 - y1) / 2);
+          const color = d.color ?? '#2962ff';
+
+          ctx.fillStyle = hexToFillRgba(color, 0.14);
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.5;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (isSelected) {
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
+          }
+        } else if (d.kind === 'rotatedrect' && d.points.length >= 3) {
+          const [p0, p1, p2] = d.points;
+          const x0 = this.resolveX(p0.time, p0.logical);
+          const x1 = this.resolveX(p1.time, p1.logical);
+          const x2 = this.resolveX(p2.time, p2.logical);
+          const y0 = this.series.priceToCoordinate(p0.price);
+          const y1 = this.series.priceToCoordinate(p1.price);
+          const y2 = this.series.priceToCoordinate(p2.price);
+          if (
+            x0 === null ||
+            x1 === null ||
+            x2 === null ||
+            y0 === null ||
+            y1 === null ||
+            y2 === null
+          ) {
+            continue;
+          }
+          const ox = x2 - x1;
+          const oy = y2 - y1;
+          const color = d.color ?? '#2962ff';
+
+          ctx.fillStyle = hexToFillRgba(color, 0.14);
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.lineTo(x1 + ox, y1 + oy);
+          ctx.lineTo(x0 + ox, y0 + oy);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.5;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (isSelected) {
+            drawAnchorHandle(ctx, x0, y0, color);
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
+          }
+        } else if (d.kind === 'triangle' && d.points.length >= 3) {
+          const coords = d.points.map((pt) => ({
+            x: this.resolveX(pt.time, pt.logical),
+            y: this.series.priceToCoordinate(pt.price),
+          }));
+          if (coords.some((c) => c.x === null || c.y === null)) continue;
+          const pts = coords as { x: number; y: number }[];
+          const color = d.color ?? '#2962ff';
+
+          ctx.fillStyle = hexToFillRgba(color, 0.14);
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          ctx.lineTo(pts[1].x, pts[1].y);
+          ctx.lineTo(pts[2].x, pts[2].y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.5;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (isSelected) {
+            pts.forEach((pt) => drawAnchorHandle(ctx, pt.x, pt.y, color));
+          }
+        } else if (d.kind === 'arc' && d.points.length >= 3) {
+          const coords = d.points.map((pt) => ({
+            x: this.resolveX(pt.time, pt.logical),
+            y: this.series.priceToCoordinate(pt.price),
+          }));
+          if (coords.some((c) => c.x === null || c.y === null)) continue;
+          const [c0, c1, c2] = coords as { x: number; y: number }[];
+          const cpx = 2 * c2.x - 0.5 * (c0.x + c1.x);
+          const cpy = 2 * c2.y - 0.5 * (c0.y + c1.y);
+          const color = d.color ?? '#2962ff';
+
+          ctx.fillStyle = hexToFillRgba(color, 0.12);
+          ctx.beginPath();
+          ctx.moveTo(c0.x, c0.y);
+          ctx.quadraticCurveTo(cpx, cpy, c1.x, c1.y);
+          ctx.fill();
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.75;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.beginPath();
+          ctx.moveTo(c0.x, c0.y);
+          ctx.quadraticCurveTo(cpx, cpy, c1.x, c1.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (isSelected) {
+            drawAnchorHandle(ctx, c0.x, c0.y, color);
+            drawAnchorHandle(ctx, c1.x, c1.y, color);
+            drawAnchorHandle(ctx, c2.x, c2.y, color);
+          }
+        } else if (d.kind === 'path' && d.points.length >= 2) {
+          const coords = d.points.map((pt) => ({
+            x: this.resolveX(pt.time, pt.logical),
+            y: this.series.priceToCoordinate(pt.price),
+          }));
+          if (coords.some((c) => c.x === null || c.y === null)) continue;
+          const pts = coords as { x: number; y: number }[];
+          const color = d.color ?? '#2962ff';
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.75;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i].x, pts[i].y);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const prev = pts[pts.length - 2];
+          const last = pts[pts.length - 1];
+          drawArrowhead(
+            ctx,
+            prev.x,
+            prev.y,
+            last.x,
+            last.y,
+            Math.max(8, (d.lineWidth ?? 1.75) * 4.5),
+            color
+          );
+          if (isSelected) {
+            pts.forEach((pt) => drawAnchorHandle(ctx, pt.x, pt.y, color));
+          }
+        } else if (
+          (d.kind === 'brush' || d.kind === 'highlighter') &&
+          d.points.length >= 2
+        ) {
+          const pts: { x: number; y: number }[] = [];
+          for (const pt of d.points) {
+            const px = this.resolveX(pt.time, pt.logical);
+            const py = this.series.priceToCoordinate(pt.price);
+            if (px !== null && py !== null) pts.push({ x: px, y: py });
+          }
+          if (pts.length < 2) continue;
+          const isHi = d.kind === 'highlighter';
+          const color = d.color ?? (isHi ? '#f59e0b' : '#2962ff');
+          ctx.save();
+          ctx.strokeStyle = isHi ? hexToFillRgba(color, 0.35) : color;
+          ctx.lineWidth = isHi ? Math.max(12, (d.lineWidth ?? 2) * 5) : (d.lineWidth ?? 2);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i].x, pts[i].y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        } else if (d.kind === 'xabcd' && d.points.length >= 5) {
+          const coords = d.points.slice(0, 5).map((pt) => ({
+            x: this.resolveX(pt.time, pt.logical),
+            y: this.series.priceToCoordinate(pt.price),
+          }));
+          if (coords.some((c) => c.x === null || c.y === null)) continue;
+          const pts = coords as { x: number; y: number }[];
+          const color = d.color ?? '#2962ff';
+
+          ctx.fillStyle = hexToFillRgba(color, 0.14);
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          ctx.lineTo(pts[1].x, pts[1].y);
+          ctx.lineTo(pts[2].x, pts[2].y);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.moveTo(pts[2].x, pts[2].y);
+          ctx.lineTo(pts[3].x, pts[3].y);
+          ctx.lineTo(pts[4].x, pts[4].y);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.75;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+
+          ctx.setLineDash([4, 3]);
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          ctx.lineTo(pts[2].x, pts[2].y);
+          ctx.moveTo(pts[1].x, pts[1].y);
+          ctx.lineTo(pts[3].x, pts[3].y);
+          ctx.moveTo(pts[2].x, pts[2].y);
+          ctx.lineTo(pts[4].x, pts[4].y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ['X', 'A', 'B', 'C', 'D'].forEach((lbl, idx) =>
+            drawBadgeCircle(ctx, pts[idx].x, pts[idx].y, lbl, '#131722')
+          );
+        } else if (d.kind === 'headshoulders' && d.points.length >= 5) {
+          const coords = d.points.slice(0, 5).map((pt) => ({
+            x: this.resolveX(pt.time, pt.logical),
+            y: this.series.priceToCoordinate(pt.price),
+          }));
+          if (coords.some((c) => c.x === null || c.y === null)) continue;
+          const pts = coords as { x: number; y: number }[];
+          const color = d.color ?? '#f59e0b';
+
+          ctx.fillStyle = hexToFillRgba(color, 0.14);
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[1].y);
+          ctx.lineTo(pts[0].x, pts[0].y);
+          ctx.lineTo(pts[1].x, pts[1].y);
+          ctx.lineTo(pts[2].x, pts[2].y);
+          ctx.lineTo(pts[3].x, pts[3].y);
+          ctx.lineTo(pts[4].x, pts[4].y);
+          ctx.lineTo(pts[4].x, pts[3].y);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.75;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+
+          // Extended neckline through pts[1] -> pts[3]
+          const neckEnd = extendLineToBounds(
+            pts[1].x,
+            pts[1].y,
+            pts[3].x,
+            pts[3].y,
+            width,
+            height
+          );
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.moveTo(neckEnd.ax, neckEnd.ay);
+          ctx.lineTo(neckEnd.bx, neckEnd.by);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          drawBadgeCircle(ctx, pts[0].x, pts[0].y, 'OE', '#131722');
+          drawBadgeCircle(ctx, pts[2].x, pts[2].y, 'C', '#ef4444');
+          drawBadgeCircle(ctx, pts[4].x, pts[4].y, 'OD', '#131722');
+        } else if (
+          (d.kind === 'elliottimpulse' || d.kind === 'elliottabc') &&
+          d.points.length >= 2
+        ) {
+          const coords = d.points.map((pt) => ({
+            x: this.resolveX(pt.time, pt.logical),
+            y: this.series.priceToCoordinate(pt.price),
+          }));
+          if (coords.some((c) => c.x === null || c.y === null)) continue;
+          const pts = coords as { x: number; y: number }[];
+          const color = d.color ?? '#2962ff';
+          const labels =
+            d.kind === 'elliottimpulse'
+              ? ['(0)', '(1)', '(2)', '(3)', '(4)', '(5)']
+              : ['(0)', '(A)', '(B)', '(C)'];
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1.75;
+          ctx.setLineDash(getLineDash(d.lineStyle));
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          pts.forEach((pt, idx) =>
+            drawBadgeCircle(ctx, pt.x, pt.y, labels[idx] ?? `${idx}`, color)
+          );
+        } else if (
+          d.kind === 'pricerange' ||
+          d.kind === 'daterange' ||
+          d.kind === 'datepricerange'
+        ) {
+          const x1 = this.resolveX(d.startTime, d.startLogical);
+          const x2 = this.resolveX(d.endTime, d.endLogical);
+          const y1 = this.series.priceToCoordinate(d.startPrice);
+          const y2 = this.series.priceToCoordinate(d.endPrice);
+          if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+          const left = Math.min(x1, x2);
+          const boxW = Math.max(6, Math.abs(x2 - x1));
+          const topY = Math.min(y1, y2);
+          const boxH = Math.max(6, Math.abs(y2 - y1));
+          const isUp = d.endPrice >= d.startPrice;
+          const color = d.color ?? (isUp ? '#2962ff' : '#f23645');
+
+          ctx.fillStyle = hexToFillRgba(color, 0.16);
+          ctx.fillRect(left, topY, boxW, boxH);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = d.lineWidth ?? 1;
+          ctx.strokeRect(left, topY, boxW, boxH);
+
+          const diff = d.endPrice - d.startPrice;
+          const pct = d.startPrice !== 0 ? (diff / d.startPrice) * 100 : 0;
+          const pts = pipSize > 0 ? Math.abs(diff) / pipSize : Math.abs(diff);
+          const secDiff = Math.abs(d.endTime - d.startTime);
+          const mins = Math.round(secDiff / 60);
+          const dur =
+            secDiff < 120
+              ? `${secDiff}s`
+              : mins < 60
+                ? `${mins}m`
+                : `${(secDiff / 3600).toFixed(1)}h`;
+          const bars =
+            d.startLogical !== undefined && d.endLogical !== undefined
+              ? Math.abs(Math.round(d.endLogical - d.startLogical))
+              : 0;
+
+          const textLabel =
+            d.kind === 'pricerange'
+              ? `${diff >= 0 ? '+' : ''}${diff.toFixed(decimals)} (${pct.toFixed(2)}%) · ${pts.toFixed(1)} pts`
+              : d.kind === 'daterange'
+                ? `${bars} barras · ${dur}`
+                : `${diff >= 0 ? '+' : ''}${diff.toFixed(decimals)} (${pct.toFixed(2)}%) · ${bars}b · ${dur}`;
+
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+          const tw = ctx.measureText(textLabel).width + 14;
+          const px = Math.max(6, Math.min(width - tw - 6, left + boxW / 2 - tw / 2));
+          const py = Math.max(6, topY - 22);
+          ctx.fillStyle = color;
+          ctx.fillRect(px, py, tw, 18);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(textLabel, px + 7, py + 12);
+
+          if (isSelected) {
+            drawAnchorHandle(ctx, x1, y1, color);
+            drawAnchorHandle(ctx, x2, y2, color);
           }
         } else if (d.kind === 'rect') {
           const x1 = this.resolveX(d.startTime, d.startLogical);
@@ -1070,6 +1808,92 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.strokeRect(x, y - boxH / 2, boxW, boxH);
           ctx.fillStyle = '#d1d4dc';
           ctx.fillText(d.text, x + 7, y + 4);
+        } else if (d.kind === 'callout') {
+          const ax = this.resolveX(d.anchorTime, d.anchorLogical);
+          const ay = this.series.priceToCoordinate(d.anchorPrice);
+          const bx = this.resolveX(d.boxTime, d.boxLogical);
+          const by = this.series.priceToCoordinate(d.boxPrice);
+          if (ax === null || ay === null || bx === null || by === null) continue;
+          const color = d.color ?? '#2962ff';
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(ax, ay, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+          const tw = ctx.measureText(d.text).width;
+          const bw = tw + 16;
+          const bh = 22;
+          ctx.fillStyle = '#131722';
+          ctx.beginPath();
+          ctx.roundRect(bx - bw / 2, by - bh / 2, bw, bh, 5);
+          ctx.fill();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isSelected ? 2 : 1.2;
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(d.text, bx - bw / 2 + 8, by + 4);
+        } else if (d.kind === 'pricelabel') {
+          const x = this.resolveX(d.time, d.logical);
+          const y = this.series.priceToCoordinate(d.price);
+          if (x === null || y === null) continue;
+          const color = d.color ?? '#2962ff';
+          const txt = d.price.toFixed(decimals);
+          ctx.font = '700 10px ui-monospace, SFMono-Regular, monospace';
+          const tw = ctx.measureText(txt).width;
+          const bw = tw + 14;
+          const bh = 18;
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + 8, y - bh / 2);
+          ctx.lineTo(x + 8 + bw, y - bh / 2);
+          ctx.lineTo(x + 8 + bw, y + bh / 2);
+          ctx.lineTo(x + 8, y + bh / 2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(txt, x + 13, y + 3.5);
+        } else if (d.kind === 'arrowup' || d.kind === 'arrowdown') {
+          const x = this.resolveX(d.time, d.logical);
+          const y = this.series.priceToCoordinate(d.price);
+          if (x === null || y === null) continue;
+          const isUpMarker = d.kind === 'arrowup';
+          const color = d.color ?? (isUpMarker ? '#089981' : '#f23645');
+          ctx.save();
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          if (isUpMarker) {
+            ctx.moveTo(x, y);
+            ctx.lineTo(x - 7, y + 11);
+            ctx.lineTo(x - 2.5, y + 11);
+            ctx.lineTo(x - 2.5, y + 20);
+            ctx.lineTo(x + 2.5, y + 20);
+            ctx.lineTo(x + 2.5, y + 11);
+            ctx.lineTo(x + 7, y + 11);
+          } else {
+            ctx.moveTo(x, y);
+            ctx.lineTo(x - 7, y - 11);
+            ctx.lineTo(x - 2.5, y - 11);
+            ctx.lineTo(x - 2.5, y - 20);
+            ctx.lineTo(x + 2.5, y - 20);
+            ctx.lineTo(x + 2.5, y - 11);
+            ctx.lineTo(x + 7, y - 11);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+          if (isSelected) {
+            drawAnchorHandle(ctx, x, y, color);
+          }
         }
       }
 

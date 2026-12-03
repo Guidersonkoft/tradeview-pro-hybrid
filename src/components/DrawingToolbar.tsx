@@ -2,9 +2,15 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlignJustify,
+  ArrowDown,
   ArrowDownRight,
+  ArrowUp,
   ArrowUpRight,
+  Box,
+  Calendar,
+  CalendarClock,
   ChevronRight,
+  Circle,
   Compass,
   Crosshair,
   Eye,
@@ -13,24 +19,38 @@ import {
   GitCommitHorizontal,
   GitFork,
   GitMerge,
+  Grid,
+  Highlighter,
   Info,
   Lock,
   Magnet,
   Maximize2,
+  MessageSquare,
   Minus,
   MoveRight,
+  MoveVertical,
+  Paintbrush,
+  Percent,
   Plus,
+  Orbit,
   Repeat,
+  RotateCw,
+  Route,
   Ruler,
   SeparatorVertical,
   SlidersHorizontal,
+  Spline,
   Split,
   Square,
   Star,
+  Tag,
   Trash2,
   TrendingUp,
+  Triangle,
   Type,
   Unlock,
+  Waves,
+  Waypoints,
   ZoomIn,
 } from 'lucide-react';
 import { DrawingTool } from '../types/market';
@@ -86,12 +106,7 @@ const TOOL_GROUPS: ToolGroup[] = [
         section: 'LINHAS',
         icon: TrendingUp,
       },
-      {
-        id: 'ray',
-        label: 'Raio',
-        section: 'LINHAS',
-        icon: ArrowUpRight,
-      },
+      { id: 'ray', label: 'Raio', section: 'LINHAS', icon: ArrowUpRight },
       {
         id: 'infoline',
         label: 'Linha de Informações',
@@ -138,12 +153,7 @@ const TOOL_GROUPS: ToolGroup[] = [
         section: 'LINHAS',
         icon: Plus,
       },
-      {
-        id: 'arrow',
-        label: 'Seta',
-        section: 'LINHAS',
-        icon: ArrowUpRight,
-      },
+      { id: 'arrow', label: 'Seta', section: 'LINHAS', icon: ArrowUpRight },
       {
         id: 'channel',
         label: 'Canal Paralelo',
@@ -202,26 +212,214 @@ const TOOL_GROUPS: ToolGroup[] = [
         id: 'fib',
         label: 'Retração de Fibonacci',
         shortcut: 'Alt+F',
+        section: 'FIBONACCI',
         icon: AlignJustify,
+      },
+      {
+        id: 'fibext',
+        label: 'Extensão Fib (Tendência)',
+        section: 'FIBONACCI',
+        icon: Percent,
+      },
+      {
+        id: 'fibchannel',
+        label: 'Canal de Fibonacci',
+        section: 'FIBONACCI',
+        icon: SlidersHorizontal,
+      },
+      {
+        id: 'fibtime',
+        label: 'Fuso Horário Fib',
+        section: 'FIBONACCI',
+        icon: SeparatorVertical,
+      },
+      {
+        id: 'fibfan',
+        label: 'Leque de Resistência Fib',
+        section: 'FIBONACCI',
+        icon: GitBranch,
+      },
+      {
+        id: 'fibcircles',
+        label: 'Círculos de Fibonacci',
+        section: 'FIBONACCI',
+        icon: Circle,
+      },
+      {
+        id: 'fibarcs',
+        label: 'Arcos de Fibonacci',
+        section: 'FIBONACCI',
+        icon: Orbit,
+      },
+      {
+        id: 'gannbox',
+        label: 'Caixa de Gann',
+        section: 'GANN',
+        icon: Box,
+      },
+      {
+        id: 'gannsquare',
+        label: 'Quadrado de Gann',
+        section: 'GANN',
+        icon: Grid,
+      },
+      {
+        id: 'gannfan',
+        label: 'Leque de Gann',
+        section: 'GANN',
+        icon: GitMerge,
       },
     ],
   },
   {
     groupId: 'shapes',
     defaultTool: 'rect',
-    items: [{ id: 'rect', label: 'Retângulo', icon: Square }],
+    items: [
+      {
+        id: 'brush',
+        label: 'Pincel Livre',
+        section: 'PINCEL',
+        icon: Paintbrush,
+      },
+      {
+        id: 'highlighter',
+        label: 'Marca-Texto',
+        section: 'PINCEL',
+        icon: Highlighter,
+      },
+      {
+        id: 'rect',
+        label: 'Retângulo',
+        section: 'FORMAS GEOMÉTRICAS',
+        icon: Square,
+      },
+      {
+        id: 'rotatedrect',
+        label: 'Retângulo Rotacionado',
+        section: 'FORMAS GEOMÉTRICAS',
+        icon: RotateCw,
+      },
+      {
+        id: 'ellipse',
+        label: 'Elipse / Círculo',
+        section: 'FORMAS GEOMÉTRICAS',
+        icon: Circle,
+      },
+      {
+        id: 'triangle',
+        label: 'Triângulo',
+        section: 'FORMAS GEOMÉTRICAS',
+        icon: Triangle,
+      },
+      {
+        id: 'arc',
+        label: 'Arco / Curva',
+        section: 'FORMAS GEOMÉTRICAS',
+        icon: Spline,
+      },
+      {
+        id: 'path',
+        label: 'Caminho (Path)',
+        section: 'FORMAS GEOMÉTRICAS',
+        icon: Route,
+      },
+    ],
+  },
+  {
+    groupId: 'patterns',
+    defaultTool: 'xabcd',
+    items: [
+      {
+        id: 'xabcd',
+        label: 'Padrão XABCD (Harmônico)',
+        section: 'PADRÕES',
+        icon: Waypoints,
+      },
+      {
+        id: 'headshoulders',
+        label: 'Ombro-Cabeça-Ombro',
+        section: 'PADRÕES',
+        icon: Activity,
+      },
+      {
+        id: 'elliottimpulse',
+        label: 'Impulso de Elliott (12345)',
+        section: 'ONDAS DE ELLIOTT',
+        icon: Waves,
+      },
+      {
+        id: 'elliottabc',
+        label: 'Correção de Elliott (ABC)',
+        section: 'ONDAS DE ELLIOTT',
+        icon: Waves,
+      },
+    ],
   },
   {
     groupId: 'text',
     defaultTool: 'text',
-    items: [{ id: 'text', label: 'Texto', icon: Type }],
+    items: [
+      { id: 'text', label: 'Texto', section: 'ANOTAÇÕES', icon: Type },
+      {
+        id: 'callout',
+        label: 'Balão de Texto (Callout)',
+        section: 'ANOTAÇÕES',
+        icon: MessageSquare,
+      },
+      {
+        id: 'pricelabel',
+        label: 'Etiqueta de Preço',
+        section: 'ANOTAÇÕES',
+        icon: Tag,
+      },
+      {
+        id: 'arrowup',
+        label: 'Marcador Seta Alta ↑',
+        section: 'ANOTAÇÕES',
+        icon: ArrowUp,
+      },
+      {
+        id: 'arrowdown',
+        label: 'Marcador Seta Baixa ↓',
+        section: 'ANOTAÇÕES',
+        icon: ArrowDown,
+      },
+    ],
   },
   {
     groupId: 'positions',
     defaultTool: 'long',
     items: [
-      { id: 'long', label: 'Posição Comprada (1:3)', icon: ArrowUpRight },
-      { id: 'short', label: 'Posição Vendida (1:3)', icon: ArrowDownRight },
+      {
+        id: 'long',
+        label: 'Posição Comprada (1:3)',
+        section: 'PROJEÇÃO',
+        icon: ArrowUpRight,
+      },
+      {
+        id: 'short',
+        label: 'Posição Vendida (1:3)',
+        section: 'PROJEÇÃO',
+        icon: ArrowDownRight,
+      },
+      {
+        id: 'pricerange',
+        label: 'Intervalo de Preços',
+        section: 'MEDIÇÃO',
+        icon: MoveVertical,
+      },
+      {
+        id: 'daterange',
+        label: 'Intervalo de Datas',
+        section: 'MEDIÇÃO',
+        icon: Calendar,
+      },
+      {
+        id: 'datepricerange',
+        label: 'Intervalo Data e Preço',
+        section: 'MEDIÇÃO',
+        icon: CalendarClock,
+      },
     ],
   },
   {
@@ -265,6 +463,7 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
     lines: 'trendline',
     fib: 'fib',
     shapes: 'rect',
+    patterns: 'xabcd',
     text: 'text',
     positions: 'long',
     measure: 'measure',
@@ -291,15 +490,15 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
     ? TOOL_GROUPS.find((g) => g.groupId === flyout.groupId) ?? null
     : null;
 
+  const estimatedHeight = openFlyoutGroup
+    ? Math.min(540, openFlyoutGroup.items.length * 36 + 64)
+    : 220;
   const computedFlyoutTop = flyout
     ? Math.max(
         42,
-        Math.min(
-          flyout.top - 4,
-          typeof window !== 'undefined' && openFlyoutGroup && openFlyoutGroup.items.length > 6
-            ? Math.max(42, window.innerHeight - 540)
-            : flyout.top - 4
-        )
+        typeof window !== 'undefined'
+          ? Math.min(flyout.top - 4, Math.max(42, window.innerHeight - estimatedHeight))
+          : flyout.top - 4
       )
     : 42;
 
@@ -367,7 +566,7 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
                         : { groupId: group.groupId, top: rect.top }
                     );
                   }}
-                  title="Mais ferramentas"
+                  title={`Mais ferramentas (${group.items.length})`}
                   className="absolute right-0 top-0 bottom-0 w-3 flex items-center justify-center text-[#787b86] hover:text-white"
                 >
                   <ChevronRight className="w-2.5 h-2.5" />

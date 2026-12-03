@@ -1,6 +1,6 @@
 import type { IChartApi, ISeriesApi, Logical, SeriesType, Time } from 'lightweight-charts';
 import { getAssetConfig } from '../data/assets';
-import { ChartDrawing } from '../types/market';
+import { AnchorVertex, ChartDrawing } from '../types/market';
 
 function pointToSegmentDist(
   px: number,
@@ -65,6 +65,20 @@ function resolveX(
     if (l !== null) return l;
   }
   return null;
+}
+
+function shiftVertices(
+  points: AnchorVertex[],
+  deltaPrice: number,
+  deltaTime: number,
+  deltaLogical: number,
+  r: (v: number) => number
+): AnchorVertex[] {
+  return points.map((pt) => ({
+    time: Math.round(pt.time + deltaTime),
+    logical: pt.logical !== undefined ? pt.logical + deltaLogical : undefined,
+    price: r(pt.price + deltaPrice),
+  }));
 }
 
 export function hitTestDrawings(
@@ -269,6 +283,54 @@ export function hitTestDrawings(
           return d.id;
         }
       }
+    } else if (
+      d.kind === 'fibext' ||
+      d.kind === 'fibchannel' ||
+      d.kind === 'rotatedrect' ||
+      d.kind === 'triangle' ||
+      d.kind === 'arc' ||
+      d.kind === 'path' ||
+      d.kind === 'xabcd' ||
+      d.kind === 'headshoulders' ||
+      d.kind === 'elliottimpulse' ||
+      d.kind === 'elliottabc' ||
+      d.kind === 'brush' ||
+      d.kind === 'highlighter'
+    ) {
+      const pts: { x: number; y: number }[] = [];
+      for (const pt of d.points) {
+        const cx = resolveX(chart, pt.time, pt.logical);
+        const cy = series.priceToCoordinate(pt.price);
+        if (cx !== null && cy !== null) pts.push({ x: cx, y: cy });
+      }
+      for (let idx = 0; idx < pts.length; idx++) {
+        if (Math.hypot(px - pts[idx].x, py - pts[idx].y) <= tolerance + 4) {
+          return d.id;
+        }
+        if (idx > 0) {
+          if (
+            pointToSegmentDist(
+              px,
+              py,
+              pts[idx - 1].x,
+              pts[idx - 1].y,
+              pts[idx].x,
+              pts[idx].y
+            ) <=
+            tolerance + (d.kind === 'highlighter' ? 6 : 2)
+          ) {
+            return d.id;
+          }
+        }
+      }
+    } else if (d.kind === 'fibtime') {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      if (x1 !== null && x2 !== null) {
+        if (Math.abs(px - x1) <= tolerance || Math.abs(px - x2) <= tolerance) {
+          return d.id;
+        }
+      }
     } else if (d.kind === 'rect') {
       const x1 = resolveX(chart, d.startTime, d.startLogical);
       const x2 = resolveX(chart, d.endTime, d.endLogical);
@@ -288,7 +350,20 @@ export function hitTestDrawings(
           return d.id;
         }
       }
-    } else if (d.kind === 'fib' || d.kind === 'measure') {
+    } else if (
+      d.kind === 'fib' ||
+      d.kind === 'fibfan' ||
+      d.kind === 'fibcircles' ||
+      d.kind === 'fibarcs' ||
+      d.kind === 'gannbox' ||
+      d.kind === 'gannsquare' ||
+      d.kind === 'gannfan' ||
+      d.kind === 'ellipse' ||
+      d.kind === 'pricerange' ||
+      d.kind === 'daterange' ||
+      d.kind === 'datepricerange' ||
+      d.kind === 'measure'
+    ) {
       const x1 = resolveX(chart, d.startTime, d.startLogical);
       const x2 = resolveX(chart, d.endTime, d.endLogical);
       const y1 = series.priceToCoordinate(d.startPrice);
@@ -326,6 +401,28 @@ export function hitTestDrawings(
       const y = series.priceToCoordinate(d.price);
       if (x !== null && y !== null) {
         if (px >= x - 4 && px <= x + 130 && Math.abs(py - y) <= 14) {
+          return d.id;
+        }
+      }
+    } else if (d.kind === 'callout') {
+      const ax = resolveX(chart, d.anchorTime, d.anchorLogical);
+      const ay = series.priceToCoordinate(d.anchorPrice);
+      const bx = resolveX(chart, d.boxTime, d.boxLogical);
+      const by = series.priceToCoordinate(d.boxPrice);
+      if (ax !== null && ay !== null && bx !== null && by !== null) {
+        if (
+          pointToSegmentDist(px, py, ax, ay, bx, by) <= tolerance ||
+          (Math.abs(px - bx) <= 75 && Math.abs(py - by) <= 16)
+        ) {
+          return d.id;
+        }
+      }
+    } else if (d.kind === 'pricelabel' || d.kind === 'arrowup' || d.kind === 'arrowdown') {
+      const x = resolveX(chart, d.time, d.logical);
+      const y = series.priceToCoordinate(d.price);
+      if (x !== null && y !== null) {
+        const maxDx = d.kind === 'pricelabel' ? 85 : 16;
+        if (px >= x - 12 && px <= x + maxDx && Math.abs(py - y) <= 22) {
           return d.id;
         }
       }
@@ -375,6 +472,19 @@ export function translateDrawingByDelta(
     case 'channel':
     case 'regtrend':
     case 'disjointchannel':
+    case 'fib':
+    case 'fibtime':
+    case 'fibfan':
+    case 'fibcircles':
+    case 'fibarcs':
+    case 'gannbox':
+    case 'gannsquare':
+    case 'gannfan':
+    case 'ellipse':
+    case 'pricerange':
+    case 'daterange':
+    case 'datepricerange':
+    case 'measure':
       return {
         ...d,
         startTime: Math.round(d.startTime + deltaTime),
@@ -418,6 +528,22 @@ export function translateDrawingByDelta(
         p1Price: r(d.p1Price + deltaPrice),
         p2Price: r(d.p2Price + deltaPrice),
       };
+    case 'fibext':
+    case 'fibchannel':
+    case 'rotatedrect':
+    case 'triangle':
+    case 'arc':
+    case 'path':
+    case 'xabcd':
+    case 'headshoulders':
+    case 'elliottimpulse':
+    case 'elliottabc':
+    case 'brush':
+    case 'highlighter':
+      return {
+        ...d,
+        points: shiftVertices(d.points, deltaPrice, deltaTime, deltaLogical, r),
+      };
     case 'rect':
       return {
         ...d,
@@ -429,19 +555,6 @@ export function translateDrawingByDelta(
           d.endLogical !== undefined ? d.endLogical + deltaLogical : undefined,
         topPrice: r(d.topPrice + deltaPrice),
         bottomPrice: r(d.bottomPrice + deltaPrice),
-      };
-    case 'fib':
-    case 'measure':
-      return {
-        ...d,
-        startTime: Math.round(d.startTime + deltaTime),
-        endTime: Math.round(d.endTime + deltaTime),
-        startLogical:
-          d.startLogical !== undefined ? d.startLogical + deltaLogical : undefined,
-        endLogical:
-          d.endLogical !== undefined ? d.endLogical + deltaLogical : undefined,
-        startPrice: r(d.startPrice + deltaPrice),
-        endPrice: r(d.endPrice + deltaPrice),
       };
     case 'long':
     case 'short':
@@ -458,11 +571,26 @@ export function translateDrawingByDelta(
         takeProfit: r(d.takeProfit + deltaPrice),
       };
     case 'text':
+    case 'pricelabel':
+    case 'arrowup':
+    case 'arrowdown':
       return {
         ...d,
         time: Math.round(d.time + deltaTime),
         logical: d.logical !== undefined ? d.logical + deltaLogical : undefined,
         price: r(d.price + deltaPrice),
+      };
+    case 'callout':
+      return {
+        ...d,
+        anchorTime: Math.round(d.anchorTime + deltaTime),
+        anchorLogical:
+          d.anchorLogical !== undefined ? d.anchorLogical + deltaLogical : undefined,
+        anchorPrice: r(d.anchorPrice + deltaPrice),
+        boxTime: Math.round(d.boxTime + deltaTime),
+        boxLogical:
+          d.boxLogical !== undefined ? d.boxLogical + deltaLogical : undefined,
+        boxPrice: r(d.boxPrice + deltaPrice),
       };
   }
 }
