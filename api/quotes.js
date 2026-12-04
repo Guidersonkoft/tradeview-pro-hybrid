@@ -76,13 +76,19 @@ async function fetchOneQuote(symbol, includePerf) {
     }
     if (!Number.isFinite(lastValidClose) || lastValidClose <= 0) return null;
 
-    let openPrice = Number(m.chartPreviousClose);
+    const validCloses = closes
+      .filter((v) => v !== null && Number.isFinite(Number(v)))
+      .map((v) => Number(v))
+      .filter((v) => v > 0);
+
+    let openPrice = Number(m.regularMarketPreviousClose);
     if (!Number.isFinite(openPrice) || openPrice <= 0) {
-      const validCloses = closes.filter((v) => v !== null && Number.isFinite(Number(v)));
       openPrice =
         validCloses.length >= 2
-          ? Number(validCloses[validCloses.length - 2])
-          : lastValidClose;
+          ? validCloses[validCloses.length - 2]
+          : Number.isFinite(Number(m.chartPreviousClose)) && Number(m.chartPreviousClose) > 0
+            ? Number(m.chartPreviousClose)
+            : lastValidClose;
     }
 
     const dayHigh = Number.isFinite(Number(m.regularMarketDayHigh))

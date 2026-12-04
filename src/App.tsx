@@ -1033,18 +1033,25 @@ export function App() {
       lowPrice: number
     ) => {
       setTickers((prev) => {
-        const changePercent =
-          openPrice > 0 ? ((price - openPrice) / openPrice) * 100 : 0;
         const existing = prev[symbol];
         if (existing && existing.price === price) return prev;
+        const refOpen =
+          existing && existing.openPrice > 0 ? existing.openPrice : openPrice;
+        const changePercent =
+          refOpen > 0 ? ((price - refOpen) / refOpen) * 100 : 0;
         return {
           ...prev,
           [symbol]: {
+            ...existing,
             symbol,
             price,
-            openPrice,
-            highPrice,
-            lowPrice,
+            openPrice: refOpen,
+            highPrice: existing
+              ? Math.max(price, existing.highPrice)
+              : highPrice,
+            lowPrice: existing
+              ? Math.min(price, existing.lowPrice)
+              : lowPrice,
             changePercent,
           },
         };
