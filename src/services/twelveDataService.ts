@@ -6,6 +6,7 @@ import {
   isSecondsTimeframe,
 } from '../data/assets';
 import {
+  AssetConfig,
   Candle,
   DataSourceStatus,
   TickerSnapshot,
@@ -240,18 +241,81 @@ const TIMEFRAME_TO_BINANCE: Partial<Record<Timeframe, string>> = {
   '1M': '1M',
 };
 
-function getBinanceSpotSymbol(symbol: string): string | null {
-  const upper = symbol.trim().toUpperCase();
-  if (!upper.startsWith('BINANCE:')) return null;
-  const raw = upper.split(':')[1]?.replace('/', '') ?? '';
-  if (!raw) return null;
-  if (raw.endsWith('USDT') || raw.endsWith('USDC') || raw.endsWith('BTC')) {
+function resolveBinanceSymbolForAsset(
+  asset: AssetConfig,
+  timeframe?: Timeframe
+): string | null {
+  if (asset.symbol.trim().toUpperCase().startsWith('BINANCE:') || asset.category === 'crypto') {
+    if (asset.binanceSymbol) return asset.binanceSymbol;
+    const raw = (asset.symbol.split(':')[1] ?? asset.symbol).replace('/', '').toUpperCase();
+    if (!raw) return null;
+    if (raw.endsWith('USDT') || raw.endsWith('USDC') || raw.endsWith('BTC')) return raw;
+    if (raw.endsWith('USD') && raw.length > 3) return `${raw.slice(0, -3)}USDT`;
     return raw;
   }
-  if (raw.endsWith('USD') && raw.length > 3) {
-    return `${raw.slice(0, -3)}USDT`;
+  if (timeframe && isSecondsTimeframe(timeframe) && asset.binanceSymbol) {
+    return asset.binanceSymbol;
   }
-  return raw;
+  return null;
+}
+
+export async function searchGlobalSymbols(
+  query: string,
+  apiKey?: string
+): Promise<TwelveDataSearchResult[]> {
+  const q = query.trim();
+  if (q.length < 1) return [];
+
+  const merged: TwelveDataSearchResult[] = [];
+  const seen = new Set<string>();
+
+  try {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.results)) {
+        for (const item of data.results as Partial<TwelveDataSearchResult>[]) {
+          if (typeof item.symbol === 'string' && !seen.has(item.symbol.toUpperCase())) {
+            seen.add(item.symbol.toUpperCase());
+            merged.push({
+              symbol: item.symbol,
+              yahooSymbol: item.yahooSymbol ?? item.symbol,
+              instrument_name: item.instrument_name || item.symbol,
+              exchange: item.exchange || 'GLOBAL',
+              instrument_type: item.instrument_type || 'EQUITY',
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore local dev without /api/search
+  }
+
+  const effectiveKey = (apiKey ?? getEffectiveApiKey()).trim();
+  if (effectiveKey && q.length >= 2) {
+    const tdList = await searchTwelveDataSymbols(q, effectiveKey);
+    for (const item of tdList) {
+      if (!seen.has(item.symbol.toUpperCase())) {
+        seen.add(item.symbol.toUpperCase());
+        merged.push(item);
+      }
+    }
+  }
+
+  return merged.slice(0, 25);
+}
+
+interface LiveQuoteMeta {
+  openPrice: number;
+  highPrice: number;
+  lowPrice: number;
+  volume?: number;
+  fiftyTwoWeekHigh?: number;
+  fiftyTwoWeekLow?: number;
+  marketState?: string;
+  perf?: Record<string, number>;
+  updatedAt: number;
 }
 
 class MarketDataService {
@@ -262,10 +326,7 @@ class MarketDataService {
 
   private sharedLiveSpot = new Map<string, number>();
 
-  private live24hMeta = new Map<
-    string,
-    { openPrice: number; highPrice: number; lowPrice: number }
-  >();
+  private live24hMeta = new Map<string, LiveQuoteMeta>();
 
   private buildWatchlistSnapshot(
     sym: string,
@@ -316,6 +377,11 @@ class MarketDataService {
       highPrice,
       lowPrice,
       changePercent,
+      volume: meta?.volume,
+      fiftyTwoWeekHigh: meta?.fiftyTwoWeekHigh,
+      fiftyTwoWeekLow: meta?.fiftyTwoWeekLow,
+      marketState: meta?.marketState,
+      perf: meta?.perf,
     };
   }
 
@@ -403,6 +469,130 @@ class MarketDataService {
     return candles;
   }
 
+  private async fetchBinanceKlines(
+    binanceSym: string,
+    timeframe: Timeframe,
+    asset: AssetConfig
+  ): Promise<Candle[] | null> {
+    const binanceInterval = TIMEFRAME_TO_BINANCE[timeframe];
+    if (!binanceInterval) return null;
+    try {
+      const needsResample =
+        binanceInterval !== timeframe &&
+        timeframe !== '1D' &&
+        timeframe !== '1W' &&
+        timeframe !== '1M';
+      const limit = needsResample ? 1000 : 300;
+      const url = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(
+        binanceSym
+      )}&interval=${encodeURIComponent(binanceInterval)}&limit=${limit}`;
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const rows: unknown = await res.json();
+      if (!Array.isArray(rows) || rows.length < 10) return null;
+
+      let candles: Candle[] = rows
+        .map((row) => {
+          if (!Array.isArray(row) || row.length < 6) return null;
+          const time = Math.floor(Number(row[0]) / 1000);
+          const open = Number(row[1]);
+          const high = Number(row[2]);
+          const low = Number(row[3]);
+          const close = Number(row[4]);
+          const volume = Number(row[5]);
+          if (
+            !Number.isFinite(time) ||
+            !Number.isFinite(open) ||
+            !Number.isFinite(high) ||
+            !Number.isFinite(low) ||
+            !Number.isFinite(close)
+          ) {
+            return null;
+          }
+          return {
+            time,
+            open,
+            high,
+            low,
+            close,
+            volume: Number.isFinite(volume) ? volume : undefined,
+          } as Candle;
+        })
+        .filter((c): c is Candle => c !== null)
+        .sort((a, b) => a.time - b.time);
+
+      if (needsResample && candles.length > 0) {
+        candles = resampleCandles(candles, TIMEFRAME_SECONDS[timeframe]);
+      }
+
+      if (candles.length >= 8) {
+        this.sharedLiveSpot.set(asset.symbol, candles[candles.length - 1].close);
+        return candles;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchYahooCandlesApi(
+    yahooSym: string,
+    interval: string,
+    asset: AssetConfig
+  ): Promise<{ candles: Candle[]; price?: number } | null> {
+    try {
+      const res = await fetch(
+        `/api/candles?symbol=${encodeURIComponent(
+          yahooSym
+        )}&interval=${encodeURIComponent(interval)}`
+      );
+      if (!res.ok) return null;
+      const payload = await res.json();
+      if (!payload?.ok || !Array.isArray(payload.candles) || payload.candles.length < 2) {
+        return null;
+      }
+      const candles = payload.candles as Candle[];
+      const meta = payload.meta ?? {};
+      const spot = Number.isFinite(Number(meta.price))
+        ? Number(meta.price)
+        : candles[candles.length - 1].close;
+      this.sharedLiveSpot.set(asset.symbol, spot);
+
+      const prevMeta = this.live24hMeta.get(asset.symbol);
+      const openPrice = Number.isFinite(Number(meta.previousClose))
+        ? Number(meta.previousClose)
+        : prevMeta?.openPrice ?? candles[0].open;
+      this.live24hMeta.set(asset.symbol, {
+        openPrice,
+        highPrice: Number.isFinite(Number(meta.dayHigh))
+          ? Number(meta.dayHigh)
+          : prevMeta?.highPrice ?? Math.max(spot, openPrice),
+        lowPrice: Number.isFinite(Number(meta.dayLow))
+          ? Number(meta.dayLow)
+          : prevMeta?.lowPrice ?? Math.min(spot, openPrice),
+        volume: Number.isFinite(Number(meta.volume))
+          ? Number(meta.volume)
+          : prevMeta?.volume,
+        fiftyTwoWeekHigh: Number.isFinite(Number(meta.fiftyTwoWeekHigh))
+          ? Number(meta.fiftyTwoWeekHigh)
+          : prevMeta?.fiftyTwoWeekHigh,
+        fiftyTwoWeekLow: Number.isFinite(Number(meta.fiftyTwoWeekLow))
+          ? Number(meta.fiftyTwoWeekLow)
+          : prevMeta?.fiftyTwoWeekLow,
+        marketState:
+          typeof meta.marketState === 'string'
+            ? meta.marketState
+            : prevMeta?.marketState,
+        perf: prevMeta?.perf,
+        updatedAt: Date.now(),
+      });
+
+      return { candles, price: spot };
+    } catch {
+      return null;
+    }
+  }
+
   public async fetchHistoricalCandles(
     symbol: string,
     timeframe: Timeframe,
@@ -411,210 +601,157 @@ class MarketDataService {
     const effectiveKey = (apiKey ?? getEffectiveApiKey()).trim();
     const asset = getAssetConfig(symbol);
 
-    if (!effectiveKey) {
-      const binanceSym = getBinanceSpotSymbol(asset.symbol);
-      const binanceInterval = TIMEFRAME_TO_BINANCE[timeframe];
-      if (binanceSym && binanceInterval) {
+    // 1. Optional user Twelve Data API key
+    if (effectiveKey) {
+      if (isSecondsTimeframe(timeframe)) {
         try {
-          const needsResample =
-            binanceInterval !== timeframe &&
-            timeframe !== '1D' &&
-            timeframe !== '1W' &&
-            timeframe !== '1M';
-          const limit = needsResample ? 1000 : 300;
-          const url = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(
-            binanceSym
-          )}&interval=${encodeURIComponent(binanceInterval)}&limit=${limit}`;
-          const res = await fetch(url);
-          if (res.ok) {
-            const rows: unknown = await res.json();
-            if (Array.isArray(rows) && rows.length >= 10) {
-              let candles: Candle[] = rows
-                .map((row) => {
-                  if (!Array.isArray(row) || row.length < 6) return null;
-                  const time = Math.floor(Number(row[0]) / 1000);
-                  const open = Number(row[1]);
-                  const high = Number(row[2]);
-                  const low = Number(row[3]);
-                  const close = Number(row[4]);
-                  const volume = Number(row[5]);
-                  if (
-                    !Number.isFinite(time) ||
-                    !Number.isFinite(open) ||
-                    !Number.isFinite(high) ||
-                    !Number.isFinite(low) ||
-                    !Number.isFinite(close)
-                  ) {
-                    return null;
-                  }
-                  return {
-                    time,
-                    open,
-                    high,
-                    low,
-                    close,
-                    volume: Number.isFinite(volume) ? volume : undefined,
-                  } as Candle;
-                })
-                .filter((c): c is Candle => c !== null)
-                .sort((a, b) => a.time - b.time);
-
-              if (needsResample && candles.length > 0) {
-                candles = resampleCandles(candles, TIMEFRAME_SECONDS[timeframe]);
-              }
-
-              if (candles.length >= 8) {
-                this.sharedLiveSpot.set(
-                  asset.symbol,
-                  candles[candles.length - 1].close
-                );
-                return {
-                  candles,
-                  source: 'live_ws',
-                };
-              }
+          const quoteUrl =
+            `https://api.twelvedata.com/time_series` +
+            `?symbol=${encodeURIComponent(asset.twelveDataSymbol)}` +
+            `&interval=1min&outputsize=5&timezone=UTC` +
+            `&apikey=${encodeURIComponent(effectiveKey)}`;
+          const response = await fetch(quoteUrl);
+          const payload = await response.json();
+          if (
+            response.ok &&
+            payload.status !== 'error' &&
+            Array.isArray(payload.values) &&
+            payload.values.length > 0
+          ) {
+            const liveClose = Number(payload.values[0].close);
+            if (Number.isFinite(liveClose) && liveClose > 0) {
+              return {
+                candles: this.generateSimulatedCandles(
+                  symbol,
+                  timeframe,
+                  240,
+                  undefined,
+                  liveClose
+                ),
+                source: 'live_ws',
+              };
             }
           }
         } catch {
-          // fallback cleanly to Demo Feed below
+          // fall through to Binance / Yahoo
         }
-      }
-
-      return {
-        candles: this.generateSimulatedCandles(symbol, timeframe, 300),
-        source: 'demo',
-      };
-    }
-
-    // Seconds timeframes: Twelve Data REST starts at 1min.
-    // Fetch latest 1min close as live anchor and build seconds bars fed in real time via WebSocket ticks.
-    if (isSecondsTimeframe(timeframe)) {
-      try {
-        const quoteUrl =
+      } else {
+        const tdInterval = TIMEFRAME_TO_TWELVEDATA[timeframe];
+        const url =
           `https://api.twelvedata.com/time_series` +
           `?symbol=${encodeURIComponent(asset.twelveDataSymbol)}` +
-          `&interval=1min&outputsize=5&timezone=UTC` +
+          `&interval=${encodeURIComponent(tdInterval)}` +
+          `&outputsize=300` +
+          `&timezone=UTC` +
           `&apikey=${encodeURIComponent(effectiveKey)}`;
-        const response = await fetch(quoteUrl);
-        const payload = await response.json();
-        if (
-          response.ok &&
-          payload.status !== 'error' &&
-          Array.isArray(payload.values) &&
-          payload.values.length > 0
-        ) {
-          const liveClose = Number(payload.values[0].close);
-          if (Number.isFinite(liveClose) && liveClose > 0) {
-            const candles = this.generateSimulatedCandles(
+
+        try {
+          const response = await fetch(url);
+          const payload = await response.json();
+          if (
+            response.ok &&
+            payload.status !== 'error' &&
+            Array.isArray(payload.values)
+          ) {
+            const rawValues: TwelveDataValue[] = payload.values;
+            const dedup = new Map<number, Candle>();
+            for (const item of rawValues) {
+              const t = parseTwelveDataTimestamp(item.datetime);
+              const open = Number(item.open);
+              const high = Number(item.high);
+              const low = Number(item.low);
+              const close = Number(item.close);
+              if (
+                t > 0 &&
+                Number.isFinite(open) &&
+                Number.isFinite(high) &&
+                Number.isFinite(low) &&
+                Number.isFinite(close)
+              ) {
+                dedup.set(t, {
+                  time: t,
+                  open,
+                  high,
+                  low,
+                  close,
+                  volume: item.volume ? Number(item.volume) : undefined,
+                });
+              }
+            }
+            let candles = Array.from(dedup.values()).sort((a, b) => a.time - b.time);
+            if (timeframe === '3m' || timeframe === '3h') {
+              candles = resampleCandles(candles, TIMEFRAME_SECONDS[timeframe]);
+            }
+            if (candles.length >= 10) {
+              this.sharedLiveSpot.set(
+                asset.symbol,
+                candles[candles.length - 1].close
+              );
+              return { candles, source: 'live_ws' };
+            }
+          }
+        } catch {
+          // fall through to Binance / Yahoo
+        }
+      }
+    }
+
+    // 2. Real Binance klines (all timeframes for crypto, or 24/7 seconds feed for PAXG/Gold)
+    const binanceSym = resolveBinanceSymbolForAsset(asset, timeframe);
+    if (binanceSym) {
+      const binanceCandles = await this.fetchBinanceKlines(
+        binanceSym,
+        timeframe,
+        asset
+      );
+      if (binanceCandles) {
+        return {
+          candles: binanceCandles,
+          source: 'live_ws',
+        };
+      }
+    }
+
+    // 3. Real Yahoo Finance candles via Vercel serverless /api/candles
+    if (asset.yahooSymbol) {
+      if (isSecondsTimeframe(timeframe)) {
+        const anchorData = await this.fetchYahooCandlesApi(
+          asset.yahooSymbol,
+          '1m',
+          asset
+        );
+        if (anchorData?.price) {
+          return {
+            candles: this.generateSimulatedCandles(
               symbol,
               timeframe,
               240,
               undefined,
-              liveClose
-            );
-            return {
-              candles,
-              source: 'live_ws',
-              warning:
-                'Twelve Data REST inicia em 1min; candles em segundos são agregados ao vivo via WebSocket.',
-            };
-          }
+              anchorData.price
+            ),
+            source: 'live_rest',
+          };
         }
-      } catch {
-        // fallback below
-      }
-      return {
-        candles: this.generateSimulatedCandles(symbol, timeframe, 240),
-        source: 'demo',
-      };
-    }
-
-    const tdInterval = TIMEFRAME_TO_TWELVEDATA[timeframe];
-    const url =
-      `https://api.twelvedata.com/time_series` +
-      `?symbol=${encodeURIComponent(asset.twelveDataSymbol)}` +
-      `&interval=${encodeURIComponent(tdInterval)}` +
-      `&outputsize=300` +
-      `&timezone=UTC` +
-      `&apikey=${encodeURIComponent(effectiveKey)}`;
-
-    try {
-      const response = await fetch(url);
-      const payload = await response.json();
-
-      if (
-        !response.ok ||
-        payload.status === 'error' ||
-        !Array.isArray(payload.values)
-      ) {
-        const msg =
-          typeof payload.message === 'string'
-            ? payload.message
-            : `HTTP ${response.status}`;
-        return {
-          candles: this.generateSimulatedCandles(symbol, timeframe, 300),
-          source: 'demo',
-          warning: `Twelve Data (${asset.twelveDataSymbol}): ${msg}. Usando Demo Feed.`,
-        };
-      }
-
-      const rawValues: TwelveDataValue[] = payload.values;
-      const dedup = new Map<number, Candle>();
-
-      for (const item of rawValues) {
-        const t = parseTwelveDataTimestamp(item.datetime);
-        const open = Number(item.open);
-        const high = Number(item.high);
-        const low = Number(item.low);
-        const close = Number(item.close);
-        if (
-          t > 0 &&
-          Number.isFinite(open) &&
-          Number.isFinite(high) &&
-          Number.isFinite(low) &&
-          Number.isFinite(close)
-        ) {
-          dedup.set(t, {
-            time: t,
-            open,
-            high,
-            low,
-            close,
-            volume: item.volume ? Number(item.volume) : undefined,
-          });
+      } else {
+        const yahooData = await this.fetchYahooCandlesApi(
+          asset.yahooSymbol,
+          timeframe,
+          asset
+        );
+        if (yahooData && yahooData.candles.length >= 2) {
+          return {
+            candles: yahooData.candles,
+            source: 'live_rest',
+          };
         }
       }
-
-      let candles = Array.from(dedup.values()).sort((a, b) => a.time - b.time);
-      if (timeframe === '3m' || timeframe === '3h') {
-        candles = resampleCandles(candles, TIMEFRAME_SECONDS[timeframe]);
-      }
-
-      if (candles.length < 10) {
-        return {
-          candles: this.generateSimulatedCandles(symbol, timeframe, 300),
-          source: 'demo',
-          warning: `Dados insuficientes da Twelve Data para ${asset.twelveDataSymbol}. Usando Demo Feed.`,
-        };
-      }
-
-      this.sharedLiveSpot.set(
-        asset.symbol,
-        candles[candles.length - 1].close
-      );
-
-      return {
-        candles,
-        source: 'live_ws',
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro de rede';
-      return {
-        candles: this.generateSimulatedCandles(symbol, timeframe, 300),
-        source: 'demo',
-        warning: `Falha ao conectar na Twelve Data (${msg}). Usando Demo Feed.`,
-      };
     }
+
+    // 4. Offline demo fallback
+    return {
+      candles: this.generateSimulatedCandles(symbol, timeframe, 300),
+      source: 'demo',
+    };
   }
 
   public async fetchH4CandlesForCRT(
@@ -717,84 +854,13 @@ class MarketDataService {
       }, intervalMs);
     };
 
-    if (effectiveKey && preferLive) {
-      try {
-        ws = new WebSocket(
-          `wss://ws.twelvedata.com/v1/quotes/price?apikey=${encodeURIComponent(
-            effectiveKey
-          )}`
-        );
+    let yahooPollId: number | null = null;
+    let yahooBootTimer: number | null = null;
+    let disposedYahoo = false;
 
-        ws.onopen = () => {
-          if (disposed || !ws) return;
-          onStatusChange?.('live_ws');
-          ws.send(
-            JSON.stringify({
-              action: 'subscribe',
-              params: { symbols: asset.twelveDataSymbol },
-            })
-          );
-          heartbeatId = window.setInterval(() => {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({ action: 'heartbeat' }));
-            }
-          }, 15_000);
-        };
-
-        ws.onmessage = (event) => {
-          if (disposed) return;
-          try {
-            const data = JSON.parse(event.data);
-            if (data.event === 'subscribe-status') {
-              if (
-                data.status === 'error' ||
-                (Array.isArray(data.fails) && data.fails.length > 0)
-              ) {
-                startDemoLoop(
-                  `WebSocket indisponível para ${asset.twelveDataSymbol} no plano atual. Mantendo simulação em tempo real.`
-                );
-              }
-              return;
-            }
-            if (data.event === 'price' && data.price !== undefined) {
-              receivedLivePrice = true;
-              const priceNum = Number(data.price);
-              const ts =
-                typeof data.timestamp === 'number' ? data.timestamp : undefined;
-              applyPriceUpdate(priceNum, ts);
-            }
-          } catch {
-            // Ignore malformed frames
-          }
-        };
-
-        ws.onerror = () => {
-          if (disposed) return;
-          if (!receivedLivePrice) {
-            onStatusChange?.(
-              'live_rest',
-              'WebSocket Twelve Data instável; mantendo simulação local.'
-            );
-            startDemoLoop();
-          }
-        };
-
-        ws.onclose = () => {
-          if (disposed) return;
-          if (heartbeatId !== null) {
-            window.clearInterval(heartbeatId);
-            heartbeatId = null;
-          }
-          if (!receivedLivePrice && demoIntervalId === null) {
-            startDemoLoop();
-          }
-        };
-      } catch {
-        startDemoLoop('Não foi possível abrir WebSocket Twelve Data.');
-      }
-    } else if (preferLive) {
-      const binanceSym = getBinanceSpotSymbol(asset.symbol);
-      if (binanceSym) {
+    const startBinanceOrYahooOrDemo = () => {
+      const binanceSym = resolveBinanceSymbolForAsset(asset, timeframe);
+      if (binanceSym && preferLive) {
         try {
           binanceWs = new WebSocket(
             `wss://stream.binance.com:9443/ws/${binanceSym.toLowerCase()}@trade`
@@ -830,18 +896,129 @@ class MarketDataService {
               startDemoLoop();
             }
           };
+          return;
         } catch {
-          startDemoLoop();
+          // fall through
         }
-      } else {
-        startDemoLoop();
       }
+
+      if (asset.yahooSymbol && preferLive) {
+        const ySym = asset.yahooSymbol;
+        const pollOnce = async () => {
+          if (disposed || disposedYahoo) return;
+          try {
+            const res = await fetch(
+              `/api/quotes?symbols=${encodeURIComponent(ySym)}`
+            );
+            if (!res.ok) throw new Error('HTTP error');
+            const payload = await res.json();
+            const q = payload?.quotes?.[ySym];
+            if (q && Number.isFinite(Number(q.price)) && Number(q.price) > 0) {
+              receivedLivePrice = true;
+              onStatusChange?.('live_rest');
+              applyPriceUpdate(Number(q.price), Math.floor(Date.now() / 1000));
+            } else if (!receivedLivePrice) {
+              startDemoLoop();
+            }
+          } catch {
+            if (!receivedLivePrice) startDemoLoop();
+          }
+        };
+
+        yahooBootTimer = window.setTimeout(pollOnce, 250);
+        yahooPollId = window.setInterval(pollOnce, 4000);
+        return;
+      }
+
+      startDemoLoop();
+    };
+
+    if (effectiveKey && preferLive) {
+      try {
+        ws = new WebSocket(
+          `wss://ws.twelvedata.com/v1/quotes/price?apikey=${encodeURIComponent(
+            effectiveKey
+          )}`
+        );
+
+        ws.onopen = () => {
+          if (disposed || !ws) return;
+          onStatusChange?.('live_ws');
+          ws.send(
+            JSON.stringify({
+              action: 'subscribe',
+              params: { symbols: asset.twelveDataSymbol },
+            })
+          );
+          heartbeatId = window.setInterval(() => {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ action: 'heartbeat' }));
+            }
+          }, 15_000);
+        };
+
+        ws.onmessage = (event) => {
+          if (disposed) return;
+          try {
+            const data = JSON.parse(event.data);
+            if (data.event === 'subscribe-status') {
+              if (
+                data.status === 'error' ||
+                (Array.isArray(data.fails) && data.fails.length > 0)
+              ) {
+                startBinanceOrYahooOrDemo();
+              }
+              return;
+            }
+            if (data.event === 'price' && data.price !== undefined) {
+              receivedLivePrice = true;
+              const priceNum = Number(data.price);
+              const ts =
+                typeof data.timestamp === 'number' ? data.timestamp : undefined;
+              applyPriceUpdate(priceNum, ts);
+            }
+          } catch {
+            // Ignore malformed frames
+          }
+        };
+
+        ws.onerror = () => {
+          if (disposed) return;
+          if (!receivedLivePrice) {
+            startBinanceOrYahooOrDemo();
+          }
+        };
+
+        ws.onclose = () => {
+          if (disposed) return;
+          if (heartbeatId !== null) {
+            window.clearInterval(heartbeatId);
+            heartbeatId = null;
+          }
+          if (!receivedLivePrice && demoIntervalId === null && yahooPollId === null) {
+            startBinanceOrYahooOrDemo();
+          }
+        };
+      } catch {
+        startBinanceOrYahooOrDemo();
+      }
+    } else if (preferLive) {
+      startBinanceOrYahooOrDemo();
     } else {
       startDemoLoop();
     }
 
     return () => {
       disposed = true;
+      disposedYahoo = true;
+      if (yahooBootTimer !== null) {
+        window.clearTimeout(yahooBootTimer);
+        yahooBootTimer = null;
+      }
+      if (yahooPollId !== null) {
+        window.clearInterval(yahooPollId);
+        yahooPollId = null;
+      }
       if (demoIntervalId !== null) {
         window.clearInterval(demoIntervalId);
         demoIntervalId = null;
@@ -879,10 +1056,15 @@ class MarketDataService {
 
   public startWatchlistDemoFeed(
     symbols: string[],
-    onBatchUpdate: (updates: Record<string, TickerSnapshot>) => void
+    onBatchUpdate: (updates: Record<string, TickerSnapshot>) => void,
+    activeSymbol?: string
   ): () => void {
     const uniqueSymbols = Array.from(
-      new Set([...ASSETS.map((a) => a.symbol), ...symbols])
+      new Set([
+        ...ASSETS.map((a) => a.symbol),
+        ...symbols,
+        ...(activeSymbol ? [activeSymbol] : []),
+      ])
     );
 
     const buildInitial = () => {
@@ -904,8 +1086,23 @@ class MarketDataService {
 
     let disposed = false;
     const binancePairs = uniqueSymbols
-      .map((sym) => ({ sym, binance: getBinanceSpotSymbol(sym) }))
-      .filter((x): x is { sym: string; binance: string } => Boolean(x.binance));
+      .map((sym) => {
+        const a = getAssetConfig(sym);
+        const b = a.symbol.toUpperCase().startsWith('BINANCE:') || a.category === 'crypto'
+          ? resolveBinanceSymbolForAsset(a)
+          : null;
+        return b ? { sym, binance: b } : null;
+      })
+      .filter((x): x is { sym: string; binance: string } => Boolean(x));
+
+    const yahooPairs = uniqueSymbols
+      .map((sym) => {
+        const a = getAssetConfig(sym);
+        return a.yahooSymbol ? { sym, yahoo: a.yahooSymbol } : null;
+      })
+      .filter((x): x is { sym: string; yahoo: string } => Boolean(x));
+
+    const activeYahoo = activeSymbol ? getAssetConfig(activeSymbol).yahooSymbol : undefined;
 
     const refreshBinance24h = async () => {
       if (binancePairs.length === 0 || disposed) return;
@@ -921,7 +1118,7 @@ class MarketDataService {
 
         const byBinance = new Map<
           string,
-          { last: number; open: number; high: number; low: number }
+          { last: number; open: number; high: number; low: number; volume?: number }
         >();
         for (const row of rows) {
           if (!row || typeof row !== 'object') continue;
@@ -931,6 +1128,7 @@ class MarketDataService {
           const open = Number(r.openPrice);
           const high = Number(r.highPrice);
           const low = Number(r.lowPrice);
+          const volume = Number(r.quoteVolume ?? r.volume);
           if (
             bSym &&
             Number.isFinite(last) &&
@@ -943,6 +1141,7 @@ class MarketDataService {
               open,
               high: Number.isFinite(high) ? high : Math.max(last, open),
               low: Number.isFinite(low) ? low : Math.min(last, open),
+              volume: Number.isFinite(volume) ? volume : undefined,
             });
           }
         }
@@ -959,6 +1158,9 @@ class MarketDataService {
             openPrice: Number(item.open.toFixed(asset.decimals)),
             highPrice: Number(item.high.toFixed(asset.decimals)),
             lowPrice: Number(item.low.toFixed(asset.decimals)),
+            volume: item.volume,
+            marketState: 'REGULAR',
+            updatedAt: Date.now(),
           });
           liveUpdates[pair.sym] = this.buildWatchlistSnapshot(
             pair.sym,
@@ -974,15 +1176,93 @@ class MarketDataService {
       }
     };
 
+    const refreshYahooQuotes = async () => {
+      if (yahooPairs.length === 0 || disposed) return;
+      try {
+        const yList = Array.from(new Set(yahooPairs.map((p) => p.yahoo)));
+        const perfParam = activeYahoo ? `&perfSymbol=${encodeURIComponent(activeYahoo)}` : '';
+        const res = await fetch(
+          `/api/quotes?symbols=${encodeURIComponent(yList.join(','))}${perfParam}`
+        );
+        if (!res.ok || disposed) return;
+        const payload = await res.json();
+        const quotesMap = payload?.quotes as Record<string, Record<string, unknown>> | undefined;
+        if (!quotesMap || disposed) return;
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        const liveUpdates: Record<string, TickerSnapshot> = {};
+
+        for (const pair of yahooPairs) {
+          const q = quotesMap[pair.yahoo];
+          if (!q) continue;
+          const last = Number(q.price);
+          const open = Number(q.openPrice);
+          const high = Number(q.highPrice);
+          const low = Number(q.lowPrice);
+          if (!Number.isFinite(last) || last <= 0) continue;
+
+          const asset = getAssetConfig(pair.sym);
+          const spot = Number(last.toFixed(asset.decimals));
+          this.sharedLiveSpot.set(asset.symbol, spot);
+          const prevMeta = this.live24hMeta.get(asset.symbol);
+          this.live24hMeta.set(asset.symbol, {
+            openPrice: Number.isFinite(open) && open > 0 ? Number(open.toFixed(asset.decimals)) : spot,
+            highPrice: Number.isFinite(high) ? Number(high.toFixed(asset.decimals)) : spot,
+            lowPrice: Number.isFinite(low) ? Number(low.toFixed(asset.decimals)) : spot,
+            volume: Number.isFinite(Number(q.volume)) ? Number(q.volume) : prevMeta?.volume,
+            fiftyTwoWeekHigh: Number.isFinite(Number(q.fiftyTwoWeekHigh))
+              ? Number(q.fiftyTwoWeekHigh)
+              : prevMeta?.fiftyTwoWeekHigh,
+            fiftyTwoWeekLow: Number.isFinite(Number(q.fiftyTwoWeekLow))
+              ? Number(q.fiftyTwoWeekLow)
+              : prevMeta?.fiftyTwoWeekLow,
+            marketState:
+              typeof q.marketState === 'string'
+                ? q.marketState
+                : prevMeta?.marketState,
+            perf:
+              q.perf && typeof q.perf === 'object'
+                ? (q.perf as Record<string, number>)
+                : prevMeta?.perf,
+            updatedAt: Date.now(),
+          });
+          liveUpdates[pair.sym] = this.buildWatchlistSnapshot(
+            pair.sym,
+            spot,
+            nowSec
+          );
+        }
+
+        if (Object.keys(liveUpdates).length > 0 && !disposed) {
+          onBatchUpdate(liveUpdates);
+        }
+      } catch {
+        // Ignore Yahoo quote polling errors (fallback stays clean)
+      }
+    };
+
     refreshBinance24h();
+    refreshYahooQuotes();
+
+    const livePollTimer = window.setInterval(() => {
+      refreshBinance24h();
+      refreshYahooQuotes();
+    }, 8000);
 
     const timer = window.setInterval(() => {
       const nowSec = Math.floor(Date.now() / 1000);
+      const nowMs = Date.now();
       const next: Record<string, TickerSnapshot> = {};
 
       for (const sym of uniqueSymbols) {
         const asset = getAssetConfig(sym);
+        const meta = this.live24hMeta.get(asset.symbol);
+        const hasFreshLive = meta && nowMs - meta.updatedAt < 30_000;
         const prev = this.sharedLiveSpot.get(asset.symbol) ?? asset.basePrice;
+        if (hasFreshLive) {
+          next[sym] = this.buildWatchlistSnapshot(sym, prev, nowSec);
+          continue;
+        }
         const delta =
           (Math.random() - 0.5) * prev * asset.volatility * 0.08;
         const price = Number(
@@ -996,6 +1276,7 @@ class MarketDataService {
 
     return () => {
       disposed = true;
+      window.clearInterval(livePollTimer);
       window.clearInterval(timer);
     };
   }

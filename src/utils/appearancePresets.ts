@@ -36,8 +36,8 @@ export const APPEARANCE_PRESETS: AppearancePreset[] = [
   },
   {
     id: 'tv-dark',
-    name: 'TradingView Dark',
-    description: 'Tema escuro clássico do TradingView Supercharts',
+    name: 'Dark Clássico',
+    description: 'Tema escuro clássico de gráficos profissionais',
     settings: {
       presetId: 'tv-dark',
       showGrid: true,

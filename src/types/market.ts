@@ -36,7 +36,12 @@ export type ChartStyle =
   | 'bars'
   | 'heikin_ashi'
   | 'line'
-  | 'area';
+  | 'line_markers'
+  | 'stepline'
+  | 'area'
+  | 'hlc_area'
+  | 'baseline'
+  | 'columns';
 
 export type PriceScaleModeKey = 'normal' | 'percentage' | 'logarithmic';
 
@@ -66,6 +71,8 @@ export interface AssetConfig {
   displayName: string;
   exchange: string;
   twelveDataSymbol: string;
+  yahooSymbol?: string;
+  binanceSymbol?: string;
   category: AssetCategory;
   decimals: number;
   tickSize: number;
@@ -100,14 +107,43 @@ export interface OverlaySettings {
   fvg: boolean;
   pdhl: boolean;
   volume: boolean;
+  ema9: boolean;
   ema20: boolean;
   ema50: boolean;
   ema200: boolean;
+  sma20: boolean;
+  sma50: boolean;
+  sma200: boolean;
   bollinger: boolean;
   vwap: boolean;
   supertrend: boolean;
+  ichimoku: boolean;
+  psar: boolean;
+  donchian: boolean;
+  keltner: boolean;
+  pivots: boolean;
   rsi: boolean;
   macd: boolean;
+  stoch: boolean;
+  atr: boolean;
+}
+
+export interface IndicatorParams {
+  ema9Period: number;
+  ema20Period: number;
+  ema50Period: number;
+  ema200Period: number;
+  sma20Period: number;
+  sma50Period: number;
+  sma200Period: number;
+  bbPeriod: number;
+  bbMult: number;
+  rsiPeriod: number;
+  stochPeriod: number;
+  atrPeriod: number;
+  donchianPeriod: number;
+  keltnerPeriod: number;
+  colors?: Partial<Record<keyof OverlaySettings, string>>;
 }
 
 export interface ChartAppearanceSettings {
@@ -195,6 +231,9 @@ export interface HLineDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface HRayDrawing {
@@ -206,6 +245,9 @@ export interface HRayDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface VLineDrawing {
@@ -216,6 +258,9 @@ export interface VLineDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface CrossLineDrawing {
@@ -227,6 +272,9 @@ export interface CrossLineDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface TrendlineDrawing {
@@ -247,6 +295,11 @@ export interface TrendlineDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  extendLeft?: boolean;
+  extendRight?: boolean;
 }
 
 export interface ChannelDrawing {
@@ -262,6 +315,12 @@ export interface ChannelDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  fillOpacity?: number;
 }
 
 export interface RegTrendDrawing {
@@ -277,6 +336,10 @@ export interface RegTrendDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  fillOpacity?: number;
 }
 
 export interface FlatChannelDrawing {
@@ -292,6 +355,10 @@ export interface FlatChannelDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  fillOpacity?: number;
 }
 
 export interface DisjointChannelDrawing {
@@ -307,6 +374,10 @@ export interface DisjointChannelDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  fillOpacity?: number;
 }
 
 export interface PitchforkDrawing {
@@ -324,6 +395,9 @@ export interface PitchforkDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface AnchorVertex {
@@ -356,6 +430,14 @@ export interface FibDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  fillOpacity?: number;
+  fibHiddenLevels?: number[];
+  fibReversed?: boolean;
 }
 
 export interface MultiPointDrawing {
@@ -375,6 +457,14 @@ export interface MultiPointDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  fillOpacity?: number;
+  fibHiddenLevels?: number[];
+  fibReversed?: boolean;
 }
 
 export interface FreehandDrawing {
@@ -383,6 +473,9 @@ export interface FreehandDrawing {
   points: AnchorVertex[];
   color?: string;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface CalloutDrawing {
@@ -396,6 +489,8 @@ export interface CalloutDrawing {
   boxPrice: number;
   text: string;
   color?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface MarkerDrawing {
@@ -405,6 +500,9 @@ export interface MarkerDrawing {
   logical?: number;
   price: number;
   color?: string;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface RectDrawing {
@@ -419,6 +517,10 @@ export interface RectDrawing {
   color?: string;
   lineStyle?: DrawingLineStyle;
   lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  fillOpacity?: number;
 }
 
 export interface PositionDrawing {
@@ -431,6 +533,9 @@ export interface PositionDrawing {
   entry: number;
   stopLoss: number;
   takeProfit: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface MeasureDrawing {
@@ -442,6 +547,8 @@ export interface MeasureDrawing {
   endLogical?: number;
   startPrice: number;
   endPrice: number;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface TextDrawing {
@@ -452,6 +559,8 @@ export interface TextDrawing {
   price: number;
   text: string;
   color?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export type ChartDrawing =
@@ -540,6 +649,11 @@ export interface TickerSnapshot {
   highPrice: number;
   lowPrice: number;
   changePercent: number;
+  volume?: number;
+  fiftyTwoWeekHigh?: number;
+  fiftyTwoWeekLow?: number;
+  marketState?: string;
+  perf?: Record<string, number>;
 }
 
 export interface PriceAlert {
@@ -560,6 +674,7 @@ export interface TwelveDataSearchResult {
   exchange: string;
   instrument_type: string;
   country?: string;
+  yahooSymbol?: string;
 }
 
 export interface PaperPosition {
@@ -568,7 +683,27 @@ export interface PaperPosition {
   side: 'buy' | 'sell';
   qty: number;
   entryPrice: number;
+  stopLoss?: number;
+  takeProfit?: number;
   openedAt: number;
+}
+
+export interface PaperPendingOrder {
+  id: string;
+  symbol: string;
+  side: 'buy' | 'sell';
+  type: 'limit' | 'stop';
+  qty: number;
+  triggerPrice: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  createdAt: number;
+}
+
+export interface WatchlistGroup {
+  id: string;
+  name: string;
+  symbols: string[];
 }
 
 export interface PaperClosedTrade {

@@ -16,6 +16,7 @@ import {
   OverlaySettings,
   SessionZone,
 } from '../types/market';
+import { getDrawingHandles } from './drawingGeometry';
 
 type CanvasTarget = Parameters<ISeriesPrimitivePaneRenderer['draw']>[0];
 
@@ -169,9 +170,9 @@ function drawAnchorHandle(
   y: number,
   accent: string
 ) {
-  ctx.fillStyle = '#131722';
+  ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = accent;
-  ctx.lineWidth = 1.75;
+  ctx.lineWidth = 2;
   ctx.setLineDash([]);
   ctx.beginPath();
   ctx.arc(x, y, 4.5, 0, Math.PI * 2);
@@ -313,6 +314,7 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           : [];
 
       for (const d of activeList) {
+        if (d.hidden) continue;
         const isSelected = d.id === selectedDrawingId;
 
         if (d.kind === 'hline') {
@@ -329,16 +331,14 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.setLineDash([]);
 
           ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
-          const badge = `${d.price.toFixed(decimals)}`;
+          const badge = d.label
+            ? `${d.label} (${d.price.toFixed(decimals)})`
+            : `${d.price.toFixed(decimals)}`;
           const tw = ctx.measureText(badge).width;
           ctx.fillStyle = color;
           ctx.fillRect(8, y - 15, tw + 10, 14);
           ctx.fillStyle = '#ffffff';
           ctx.fillText(badge, 13, y - 4);
-
-          if (isSelected) {
-            drawAnchorHandle(ctx, width * 0.5, y, color);
-          }
         } else if (d.kind === 'hray') {
           const x1 = this.resolveX(d.startTime, d.startLogical);
           const y = this.series.priceToCoordinate(d.price);
@@ -354,14 +354,14 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.setLineDash([]);
 
           ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
-          const badge = `Raio ${d.price.toFixed(decimals)}`;
+          const badge = d.label
+            ? `${d.label} (${d.price.toFixed(decimals)})`
+            : `Raio ${d.price.toFixed(decimals)}`;
           const tw = ctx.measureText(badge).width;
           ctx.fillStyle = color;
           ctx.fillRect(x1 + 8, y - 15, tw + 10, 14);
           ctx.fillStyle = '#ffffff';
           ctx.fillText(badge, x1 + 13, y - 4);
-
-          drawAnchorHandle(ctx, x1, y, color);
         } else if (d.kind === 'vline') {
           const x = this.resolveX(d.time, d.logical);
           if (x === null) continue;
@@ -431,11 +431,25 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
             ctx.lineTo(end.x, end.y);
             ctx.stroke();
             ctx.setLineDash([]);
-          } else if (d.kind === 'extline') {
+          } else if (d.kind === 'extline' || (d.extendLeft && d.extendRight)) {
             const ext = extendLineToBounds(x1, y1, x2, y2, width, height);
             ctx.beginPath();
             ctx.moveTo(ext.ax, ext.ay);
             ctx.lineTo(ext.bx, ext.by);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          } else if (d.extendRight) {
+            const end = extendRayToBounds(x1, y1, x2, y2, width, height);
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(end.x, end.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          } else if (d.extendLeft) {
+            const start = extendRayToBounds(x2, y2, x1, y1, width, height);
+            ctx.beginPath();
+            ctx.moveTo(start.x, start.y);
+            ctx.lineTo(x2, y2);
             ctx.stroke();
             ctx.setLineDash([]);
           } else {
@@ -444,6 +458,16 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
             ctx.lineTo(x2, y2);
             ctx.stroke();
             ctx.setLineDash([]);
+          }
+
+          if (d.label) {
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2 - 8;
+            ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillStyle = color;
+            ctx.textAlign = 'center';
+            ctx.fillText(d.label, mx, my);
+            ctx.textAlign = 'left';
           }
 
           if (d.kind === 'arrow') {
@@ -545,7 +569,7 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
 
           const color = d.color ?? '#2962ff';
 
-          ctx.fillStyle = hexToFillRgba(color, 0.11);
+          ctx.fillStyle = hexToFillRgba(color, d.fillOpacity ?? 0.11);
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
@@ -553,6 +577,12 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.lineTo(x1, y3);
           ctx.closePath();
           ctx.fill();
+
+          if (d.label) {
+            ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillStyle = color;
+            ctx.fillText(d.label, Math.min(x1, x2) + 8, Math.min(y1, y3) + 14);
+          }
 
           ctx.strokeStyle = color;
           ctx.lineWidth = d.lineWidth ?? 1.5;
@@ -715,7 +745,7 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
 
           const color = d.color ?? '#2962ff';
 
-          ctx.fillStyle = hexToFillRgba(color, 0.11);
+          ctx.fillStyle = hexToFillRgba(color, d.fillOpacity ?? 0.11);
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
@@ -723,6 +753,12 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.lineTo(x1, y3);
           ctx.closePath();
           ctx.fill();
+
+          if (d.label) {
+            ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillStyle = color;
+            ctx.fillText(d.label, Math.min(x1, x2) + 8, Math.min(y1, y3) + 14);
+          }
 
           ctx.strokeStyle = color;
           ctx.lineWidth = d.lineWidth ?? 1.5;
@@ -893,9 +929,12 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           const x2 = this.resolveX(d.endTime, d.endLogical);
           if (x1 === null || x2 === null) continue;
 
-          const left = Math.min(x1, x2);
-          const right = Math.max(left + 90, Math.max(x1, x2));
+          const baseLeft = Math.min(x1, x2);
+          const baseRight = Math.max(baseLeft + 90, Math.max(x1, x2));
+          const left = d.extendLeft ? 0 : baseLeft;
+          const right = d.extendRight ? width : baseRight;
           const delta = d.endPrice - d.startPrice;
+          const hiddenSet = new Set(d.fibHiddenLevels ?? []);
 
           const yStart = this.series.priceToCoordinate(d.startPrice);
           const yEnd = this.series.priceToCoordinate(d.endPrice);
@@ -911,17 +950,25 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           }
 
           ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
-          for (let idx = 0; idx < FIB_LEVELS.length; idx++) {
-            const lvl = FIB_LEVELS[idx];
-            const levelPrice = d.endPrice - delta * lvl.ratio;
+          const visibleLevels = FIB_LEVELS.filter((lvl) => !hiddenSet.has(lvl.ratio));
+          for (let idx = 0; idx < visibleLevels.length; idx++) {
+            const lvl = visibleLevels[idx];
+            const levelPrice = d.fibReversed
+              ? d.startPrice + delta * lvl.ratio
+              : d.endPrice - delta * lvl.ratio;
             const y = this.series.priceToCoordinate(levelPrice);
             if (y === null) continue;
 
             if (idx > 0) {
-              const prevPrice = d.endPrice - delta * FIB_LEVELS[idx - 1].ratio;
+              const prevPrice = d.fibReversed
+                ? d.startPrice + delta * visibleLevels[idx - 1].ratio
+                : d.endPrice - delta * visibleLevels[idx - 1].ratio;
               const prevY = this.series.priceToCoordinate(prevPrice);
               if (prevY !== null) {
-                ctx.fillStyle = lvl.bg;
+                ctx.fillStyle =
+                  d.fillOpacity !== undefined
+                    ? hexToFillRgba(d.color ?? lvl.color, d.fillOpacity)
+                    : lvl.bg;
                 ctx.fillRect(
                   left,
                   Math.min(y, prevY),
@@ -946,9 +993,10 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
             ctx.fillText(tag, left + 4, y - 3);
           }
 
-          if (isSelected && yStart !== null && yEnd !== null) {
-            drawAnchorHandle(ctx, x1, yStart, d.color ?? '#2962ff');
-            drawAnchorHandle(ctx, x2, yEnd, d.color ?? '#2962ff');
+          if (d.label && yStart !== null) {
+            ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillStyle = d.color ?? '#2962ff';
+            ctx.fillText(d.label, left + 4, yStart - 16);
           }
         } else if (d.kind === 'fibext' && d.points.length >= 3) {
           const [p0, p1, p2] = d.points;
@@ -980,13 +1028,19 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.setLineDash([]);
 
           const wave = p1.price - p0.price;
-          const left = x2;
-          const right = Math.max(left + 150, Math.min(width - 75, left + 260));
+          const left = d.extendLeft ? 0 : x2;
+          const right = d.extendRight
+            ? width
+            : Math.max(x2 + 150, Math.min(width - 75, x2 + 260));
+          const hiddenExt = new Set(d.fibHiddenLevels ?? []);
           ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
 
           for (let i = 0; i < FIB_EXT_RATIOS.length; i++) {
             const ratio = FIB_EXT_RATIOS[i];
-            const lvlPrice = p2.price + wave * ratio;
+            if (hiddenExt.has(ratio)) continue;
+            const lvlPrice = d.fibReversed
+              ? p2.price - wave * ratio
+              : p2.price + wave * ratio;
             const y = this.series.priceToCoordinate(lvlPrice);
             if (y === null) continue;
             const col = d.color ?? (ratio === 1.618 ? '#f23645' : ratio === 1 ? '#2962ff' : '#089981');
@@ -1652,7 +1706,7 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           const rectH = Math.max(4, Math.abs(y2 - y1));
           const color = d.color ?? '#2962ff';
 
-          ctx.fillStyle = 'rgba(41, 98, 255, 0.14)';
+          ctx.fillStyle = hexToFillRgba(color, d.fillOpacity ?? 0.14);
           ctx.fillRect(left, topY, rectW, rectH);
           ctx.strokeStyle = color;
           ctx.lineWidth = d.lineWidth ?? 1.25;
@@ -1660,9 +1714,10 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.strokeRect(left, topY, rectW, rectH);
           ctx.setLineDash([]);
 
-          if (isSelected) {
-            drawAnchorHandle(ctx, left, topY, color);
-            drawAnchorHandle(ctx, left + rectW, topY + rectH, color);
+          if (d.label) {
+            ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillStyle = color;
+            ctx.fillText(d.label, left + 6, topY + 14);
           }
         } else if (d.kind === 'long' || d.kind === 'short') {
           const x1 = this.resolveX(d.startTime, d.startLogical);
@@ -1895,6 +1950,21 @@ class HybridOverlayRenderer implements ISeriesPrimitivePaneRenderer {
             drawAnchorHandle(ctx, x, y, color);
           }
         }
+
+        // Unified TradingView circular handles when selected
+        if (isSelected) {
+          const handles = getDrawingHandles(d, this.chart, this.series);
+          const baseAccent = 'color' in d && d.color ? d.color : '#2962ff';
+          for (const h of handles) {
+            const strokeCol =
+              h.handleId === 'target'
+                ? '#089981'
+                : h.handleId === 'stop'
+                  ? '#f23645'
+                  : baseAccent;
+            drawAnchorHandle(ctx, h.x, h.y, strokeCol);
+          }
+        }
       }
 
       ctx.restore();
@@ -1940,15 +2010,26 @@ export class HybridOverlayPrimitive implements ISeriesPrimitive<Time> {
       crt: true,
       fvg: true,
       pdhl: false,
+      pivots: false,
       volume: true,
+      ema9: false,
       ema20: false,
       ema50: false,
       ema200: false,
+      sma20: false,
+      sma50: false,
+      sma200: false,
       bollinger: false,
       vwap: false,
       supertrend: false,
+      ichimoku: false,
+      psar: false,
+      donchian: false,
+      keltner: false,
       rsi: false,
       macd: false,
+      stoch: false,
+      atr: false,
     },
     drawingsVisible: true,
     decimals: 2,

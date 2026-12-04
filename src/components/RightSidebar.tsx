@@ -13,6 +13,7 @@ import {
   RiskSetupSync,
   SidebarTab,
   TickerSnapshot,
+  WatchlistGroup,
 } from '../types/market';
 import { AlertsPanel } from './AlertsPanel';
 import { EconomicCalendarWidget } from './EconomicCalendarWidget';
@@ -25,6 +26,11 @@ interface RightSidebarProps {
   activeTab: SidebarTab;
   activeSymbol: string;
   watchlistSymbols: string[];
+  watchlists?: WatchlistGroup[];
+  activeWatchlistId?: string;
+  onSelectWatchlist?: (id: string) => void;
+  onCreateWatchlist?: (name: string) => void;
+  onDeleteWatchlist?: (id: string) => void;
   tickers: Record<string, TickerSnapshot>;
   overlays: OverlaySettings;
   drawings: ChartDrawing[];
@@ -36,6 +42,7 @@ interface RightSidebarProps {
   onRemoveFromWatchlist: (symbol: string) => void;
   onOpenSymbolSearch: () => void;
   onToggleOverlay: (key: keyof OverlaySettings) => void;
+  onUpdateDrawing?: (drawing: ChartDrawing) => void;
   onRemoveDrawing: (id: string) => void;
   onClearDrawings: () => void;
   onCreateAlert: (
@@ -63,6 +70,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   activeTab,
   activeSymbol,
   watchlistSymbols,
+  watchlists,
+  activeWatchlistId,
+  onSelectWatchlist,
+  onCreateWatchlist,
+  onDeleteWatchlist,
   tickers,
   overlays,
   drawings,
@@ -74,6 +86,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onRemoveFromWatchlist,
   onOpenSymbolSearch,
   onToggleOverlay,
+  onUpdateDrawing,
   onRemoveDrawing,
   onClearDrawings,
   onCreateAlert,
@@ -112,6 +125,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               <WatchlistPanel
                 activeSymbol={activeSymbol}
                 watchlistSymbols={watchlistSymbols}
+                watchlists={watchlists}
+                activeWatchlistId={activeWatchlistId}
+                onSelectWatchlist={onSelectWatchlist}
+                onCreateWatchlist={onCreateWatchlist}
+                onDeleteWatchlist={onDeleteWatchlist}
                 tickers={tickers}
                 onSelectSymbol={onSelectSymbol}
                 onRemoveFromWatchlist={onRemoveFromWatchlist}
@@ -142,6 +160,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 overlays={overlays}
                 drawings={drawings}
                 onToggleOverlay={onToggleOverlay}
+                onUpdateDrawing={onUpdateDrawing}
                 onRemoveDrawing={onRemoveDrawing}
                 onClearDrawings={onClearDrawings}
               />

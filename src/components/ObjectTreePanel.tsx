@@ -19,6 +19,7 @@ import {
   Grid,
   Highlighter,
   Info,
+  Lock,
   Maximize2,
   MessageSquare,
   Minus,
@@ -31,6 +32,7 @@ import {
   RotateCw,
   Route,
   Ruler,
+  Settings,
   SlidersHorizontal,
   Spline,
   Split,
@@ -40,6 +42,7 @@ import {
   TrendingUp,
   Triangle,
   Type,
+  Unlock,
   Waves,
   Waypoints,
 } from 'lucide-react';
@@ -51,6 +54,8 @@ interface ObjectTreePanelProps {
   overlays: OverlaySettings;
   drawings: ChartDrawing[];
   onToggleOverlay: (key: keyof OverlaySettings) => void;
+  onUpdateDrawing?: (drawing: ChartDrawing) => void;
+  onEditDrawing?: (drawing: ChartDrawing) => void;
   onRemoveDrawing: (id: string) => void;
   onClearDrawings: () => void;
 }
@@ -61,14 +66,25 @@ const INDICATOR_LABELS: { key: keyof OverlaySettings; label: string }[] = [
   { key: 'fvg', label: 'FVG & IFVG' },
   { key: 'pdhl', label: 'PDH / PDL (Dia Anterior)' },
   { key: 'volume', label: 'Volume' },
+  { key: 'ema9', label: 'EMA 9' },
   { key: 'ema20', label: 'EMA 20' },
   { key: 'ema50', label: 'EMA 50' },
   { key: 'ema200', label: 'EMA 200' },
+  { key: 'sma20', label: 'SMA 20' },
+  { key: 'sma50', label: 'SMA 50' },
+  { key: 'sma200', label: 'SMA 200' },
   { key: 'bollinger', label: 'Bandas de Bollinger (20, 2)' },
   { key: 'vwap', label: 'VWAP' },
   { key: 'supertrend', label: 'Supertrend (10, 3)' },
+  { key: 'ichimoku', label: 'Nuvem de Ichimoku' },
+  { key: 'psar', label: 'Parabolic SAR' },
+  { key: 'donchian', label: 'Canais Donchian (20)' },
+  { key: 'keltner', label: 'Canais Keltner (20)' },
+  { key: 'pivots', label: 'Pontos Pivô (Clássico)' },
   { key: 'rsi', label: 'RSI (14)' },
   { key: 'macd', label: 'MACD (12, 26, 9)' },
+  { key: 'stoch', label: 'Estocástico (14, 3)' },
+  { key: 'atr', label: 'ATR (14)' },
 ];
 
 export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
@@ -76,6 +92,8 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
   overlays,
   drawings,
   onToggleOverlay,
+  onUpdateDrawing,
+  onEditDrawing,
   onRemoveDrawing,
   onClearDrawings,
 }) => {
@@ -536,7 +554,9 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
             return (
               <div
                 key={d.id}
-                className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#2a2e39]/50"
+                className={`px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#2a2e39]/50 ${
+                  d.hidden ? 'opacity-50' : ''
+                }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <Icon className="w-3.5 h-3.5 text-[#2962ff] shrink-0" />
@@ -549,14 +569,48 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onRemoveDrawing(d.id)}
-                  className="p-1 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 shrink-0"
-                  title="Remover desenho"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  {onUpdateDrawing && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateDrawing({ ...d, hidden: !d.hidden })}
+                        className="p-1 rounded text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#131722]"
+                        title={d.hidden ? 'Mostrar objeto' : 'Ocultar objeto'}
+                      >
+                        {d.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateDrawing({ ...d, locked: !d.locked })}
+                        className={`p-1 rounded hover:bg-[#131722] ${
+                          d.locked ? 'text-[#f59e0b]' : 'text-[#787b86] hover:text-[#d1d4dc]'
+                        }`}
+                        title={d.locked ? 'Desbloquear' : 'Bloquear'}
+                      >
+                        {d.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                      </button>
+                    </>
+                  )}
+                  {onEditDrawing && (
+                    <button
+                      type="button"
+                      onClick={() => onEditDrawing(d)}
+                      className="p-1 rounded text-[#787b86] hover:text-[#d1d4dc] hover:bg-[#131722]"
+                      title="Configurações"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onRemoveDrawing(d.id)}
+                    className="p-1 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10"
+                    title="Remover desenho"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             );
           })}

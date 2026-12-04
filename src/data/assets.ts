@@ -1,4 +1,9 @@
-import { AssetCategory, AssetConfig, Timeframe } from '../types/market';
+import {
+  AssetCategory,
+  AssetConfig,
+  Timeframe,
+  WatchlistGroup,
+} from '../types/market';
 
 function fx(
   pair: string,
@@ -19,6 +24,7 @@ function fx(
     displayName,
     exchange: 'FX',
     twelveDataSymbol: td,
+    yahooSymbol: `${clean}=X`,
     category: isJpy ? 'forex_jpy' : 'forex',
     decimals,
     tickSize,
@@ -36,40 +42,124 @@ export const ASSETS: AssetConfig[] = [
     symbol: 'OANDA:XAUUSD',
     shortName: 'XAUUSD',
     displayName: 'Ouro Spot / Dólar Americano',
-    exchange: 'OANDA',
+    exchange: 'COMEX / OANDA',
     twelveDataSymbol: 'XAU/USD',
+    yahooSymbol: 'GC=F',
+    binanceSymbol: 'PAXGUSDT',
     category: 'metal',
     decimals: 2,
     tickSize: 0.01,
     contractSize: 100,
     pipSize: 0.1,
     unitLabel: 'Lotes (100 oz)',
-    basePrice: 2650.0,
+    basePrice: 3750.0,
     volatility: 0.0014,
   },
   {
     symbol: 'OANDA:XAGUSD',
     shortName: 'XAGUSD',
     displayName: 'Prata Spot / Dólar Americano',
-    exchange: 'OANDA',
+    exchange: 'COMEX / OANDA',
     twelveDataSymbol: 'XAG/USD',
+    yahooSymbol: 'SI=F',
     category: 'metal',
     decimals: 3,
     tickSize: 0.001,
     contractSize: 5000,
     pipSize: 0.01,
     unitLabel: 'Lotes (5.000 oz)',
-    basePrice: 31.25,
+    basePrice: 38.5,
     volatility: 0.0018,
+  },
+  {
+    symbol: 'TVC:USOIL',
+    shortName: 'USOIL',
+    displayName: 'Petróleo WTI Crude Futures',
+    exchange: 'NYMEX',
+    twelveDataSymbol: 'WTI/USD',
+    yahooSymbol: 'CL=F',
+    category: 'metal',
+    decimals: 2,
+    tickSize: 0.01,
+    contractSize: 100,
+    pipSize: 0.05,
+    unitLabel: 'Barris (WTI)',
+    basePrice: 68.5,
+    volatility: 0.0016,
   },
 
   // ETFs, Índices e Futuros
+  {
+    symbol: 'FX:NAS100',
+    shortName: 'NAS100',
+    displayName: 'Nasdaq 100 Futures / CFD',
+    exchange: 'CME / FX',
+    twelveDataSymbol: 'NDX',
+    yahooSymbol: 'NQ=F',
+    category: 'index',
+    decimals: 2,
+    tickSize: 0.25,
+    contractSize: 1,
+    pipSize: 1,
+    unitLabel: 'Contratos CFD ($1/pt)',
+    basePrice: 21250.0,
+    volatility: 0.0011,
+  },
+  {
+    symbol: 'NASDAQ:NDX',
+    shortName: 'NDX',
+    displayName: 'Nasdaq 100 Index',
+    exchange: 'NASDAQ',
+    twelveDataSymbol: 'NDX',
+    yahooSymbol: '^NDX',
+    category: 'index',
+    decimals: 2,
+    tickSize: 0.25,
+    contractSize: 1,
+    pipSize: 1,
+    unitLabel: 'Índice ($1/pt)',
+    basePrice: 21200.0,
+    volatility: 0.0011,
+  },
+  {
+    symbol: 'SP:SPX',
+    shortName: 'SPX',
+    displayName: 'S&P 500 Index',
+    exchange: 'SP',
+    twelveDataSymbol: 'SPX',
+    yahooSymbol: '^GSPC',
+    category: 'index',
+    decimals: 2,
+    tickSize: 0.25,
+    contractSize: 1,
+    pipSize: 1,
+    unitLabel: 'Índice ($1/pt)',
+    basePrice: 6040.0,
+    volatility: 0.0009,
+  },
+  {
+    symbol: 'TVC:DXY',
+    shortName: 'DXY',
+    displayName: 'US Dollar Index',
+    exchange: 'ICE',
+    twelveDataSymbol: 'DXY',
+    yahooSymbol: 'DX-Y.NYB',
+    category: 'index',
+    decimals: 3,
+    tickSize: 0.005,
+    contractSize: 1,
+    pipSize: 0.01,
+    unitLabel: 'Pontos DXY',
+    basePrice: 105.5,
+    volatility: 0.0005,
+  },
   {
     symbol: 'NASDAQ:QQQ',
     shortName: 'QQQ',
     displayName: 'Invesco QQQ Trust (Nasdaq 100 ETF)',
     exchange: 'NASDAQ',
     twelveDataSymbol: 'QQQ',
+    yahooSymbol: 'QQQ',
     category: 'etf',
     decimals: 2,
     tickSize: 0.01,
@@ -85,6 +175,7 @@ export const ASSETS: AssetConfig[] = [
     displayName: 'SPDR S&P 500 ETF Trust',
     exchange: 'NYSE Arca',
     twelveDataSymbol: 'SPY',
+    yahooSymbol: 'SPY',
     category: 'etf',
     decimals: 2,
     tickSize: 0.01,
@@ -95,48 +186,19 @@ export const ASSETS: AssetConfig[] = [
     volatility: 0.00085,
   },
   {
-    symbol: 'NASDAQ:NDX',
-    shortName: 'NDX',
-    displayName: 'Nasdaq 100 Index',
-    exchange: 'NASDAQ',
-    twelveDataSymbol: 'NDX',
-    category: 'index',
-    decimals: 2,
-    tickSize: 0.25,
-    contractSize: 1,
-    pipSize: 1,
-    unitLabel: 'Contratos CFD ($1/pt)',
-    basePrice: 20850.0,
-    volatility: 0.0011,
-  },
-  {
-    symbol: 'FX:NAS100',
-    shortName: 'NAS100',
-    displayName: 'US Tech 100 CFD',
-    exchange: 'FX',
-    twelveDataSymbol: 'NDX',
-    category: 'index',
-    decimals: 2,
-    tickSize: 0.25,
-    contractSize: 1,
-    pipSize: 1,
-    unitLabel: 'Contratos CFD ($1/pt)',
-    basePrice: 20855.0,
-    volatility: 0.0011,
-  },
-  {
     symbol: 'CME_MINI:MNQ1!',
     shortName: 'MNQ1!',
     displayName: 'Micro E-mini Nasdaq-100 Futures',
     exchange: 'CME',
     twelveDataSymbol: 'MNQ',
+    yahooSymbol: 'NQ=F',
     category: 'futures',
     decimals: 2,
     tickSize: 0.25,
     contractSize: 2,
     pipSize: 0.25,
     unitLabel: 'Contratos MNQ ($2/pt)',
-    basePrice: 20920.0,
+    basePrice: 21250.0,
     volatility: 0.0012,
   },
   {
@@ -145,6 +207,7 @@ export const ASSETS: AssetConfig[] = [
     displayName: 'E-mini S&P 500 Futures',
     exchange: 'CME',
     twelveDataSymbol: 'ES',
+    yahooSymbol: 'ES=F',
     category: 'futures',
     decimals: 2,
     tickSize: 0.25,
@@ -153,6 +216,120 @@ export const ASSETS: AssetConfig[] = [
     unitLabel: 'Contratos ES ($50/pt)',
     basePrice: 6045.0,
     volatility: 0.0009,
+  },
+
+  // Ações EUA & B3 Brasil
+  {
+    symbol: 'NASDAQ:AAPL',
+    shortName: 'AAPL',
+    displayName: 'Apple Inc.',
+    exchange: 'NASDAQ',
+    twelveDataSymbol: 'AAPL',
+    yahooSymbol: 'AAPL',
+    category: 'etf',
+    decimals: 2,
+    tickSize: 0.01,
+    contractSize: 1,
+    pipSize: 0.01,
+    unitLabel: 'Ações',
+    basePrice: 235.0,
+    volatility: 0.0014,
+  },
+  {
+    symbol: 'NASDAQ:NVDA',
+    shortName: 'NVDA',
+    displayName: 'NVIDIA Corporation',
+    exchange: 'NASDAQ',
+    twelveDataSymbol: 'NVDA',
+    yahooSymbol: 'NVDA',
+    category: 'etf',
+    decimals: 2,
+    tickSize: 0.01,
+    contractSize: 1,
+    pipSize: 0.01,
+    unitLabel: 'Ações',
+    basePrice: 138.0,
+    volatility: 0.0022,
+  },
+  {
+    symbol: 'NASDAQ:TSLA',
+    shortName: 'TSLA',
+    displayName: 'Tesla Inc.',
+    exchange: 'NASDAQ',
+    twelveDataSymbol: 'TSLA',
+    yahooSymbol: 'TSLA',
+    category: 'etf',
+    decimals: 2,
+    tickSize: 0.01,
+    contractSize: 1,
+    pipSize: 0.01,
+    unitLabel: 'Ações',
+    basePrice: 340.0,
+    volatility: 0.0028,
+  },
+  {
+    symbol: 'BMFBOVESPA:IBOV',
+    shortName: 'IBOV',
+    displayName: 'Ibovespa B3 Índice',
+    exchange: 'B3',
+    twelveDataSymbol: 'IBOV',
+    yahooSymbol: '^BVSP',
+    category: 'index',
+    decimals: 0,
+    tickSize: 1,
+    contractSize: 1,
+    pipSize: 5,
+    unitLabel: 'Pontos',
+    basePrice: 128500,
+    volatility: 0.0012,
+  },
+  {
+    symbol: 'BMFBOVESPA:PETR4',
+    shortName: 'PETR4',
+    displayName: 'Petrobras PN (B3)',
+    exchange: 'B3',
+    twelveDataSymbol: 'PETR4',
+    yahooSymbol: 'PETR4.SA',
+    category: 'etf',
+    decimals: 2,
+    tickSize: 0.01,
+    contractSize: 1,
+    pipSize: 0.01,
+    unitLabel: 'Ações (BRL)',
+    basePrice: 36.5,
+    volatility: 0.0015,
+  },
+  {
+    symbol: 'BMFBOVESPA:VALE3',
+    shortName: 'VALE3',
+    displayName: 'Vale ON (B3)',
+    exchange: 'B3',
+    twelveDataSymbol: 'VALE3',
+    yahooSymbol: 'VALE3.SA',
+    category: 'etf',
+    decimals: 2,
+    tickSize: 0.01,
+    contractSize: 1,
+    pipSize: 0.01,
+    unitLabel: 'Ações (BRL)',
+    basePrice: 57.5,
+    volatility: 0.0014,
+  },
+  {
+    symbol: 'BMFBOVESPA:ITUB4',
+    shortName: 'ITUB4',
+    displayName: 'Itaú Unibanco PN (B3)',
+    exchange: 'B3',
+    twelveDataSymbol: 'ITUB4',
+    yahooSymbol: 'ITUB4.SA',
+    category: 'etf',
+    decimals: 2,
+    tickSize: 0.01,
+    contractSize: 1,
+    pipSize: 0.01,
+    unitLabel: 'Ações (BRL)',
+    basePrice: 33.8,
+    volatility: 0.0012,
   },
 
   // 28 Principais Pares de Forex + USD/BRL
@@ -193,6 +370,7 @@ export const ASSETS: AssetConfig[] = [
     displayName: 'Bitcoin / Dólar Americano',
     exchange: 'BINANCE',
     twelveDataSymbol: 'BTC/USD',
+    binanceSymbol: 'BTCUSDT',
     category: 'crypto',
     decimals: 2,
     tickSize: 0.01,
@@ -208,6 +386,7 @@ export const ASSETS: AssetConfig[] = [
     displayName: 'Ethereum / Dólar Americano',
     exchange: 'BINANCE',
     twelveDataSymbol: 'ETH/USD',
+    binanceSymbol: 'ETHUSDT',
     category: 'crypto',
     decimals: 2,
     tickSize: 0.01,
@@ -223,6 +402,7 @@ export const ASSETS: AssetConfig[] = [
     displayName: 'Solana / Dólar Americano',
     exchange: 'BINANCE',
     twelveDataSymbol: 'SOL/USD',
+    binanceSymbol: 'SOLUSDT',
     category: 'crypto',
     decimals: 2,
     tickSize: 0.01,
@@ -238,6 +418,7 @@ export const ASSETS: AssetConfig[] = [
     displayName: 'Ripple / Dólar Americano',
     exchange: 'BINANCE',
     twelveDataSymbol: 'XRP/USD',
+    binanceSymbol: 'XRPUSDT',
     category: 'crypto',
     decimals: 4,
     tickSize: 0.0001,
@@ -246,6 +427,111 @@ export const ASSETS: AssetConfig[] = [
     unitLabel: 'Unidades (XRP)',
     basePrice: 2.385,
     volatility: 0.0032,
+  },
+  {
+    symbol: 'BINANCE:BNBUSD',
+    shortName: 'BNBUSD',
+    displayName: 'Binance Coin / Dólar Americano',
+    exchange: 'BINANCE',
+    twelveDataSymbol: 'BNB/USD',
+    binanceSymbol: 'BNBUSDT',
+    category: 'crypto',
+    decimals: 2,
+    tickSize: 0.01,
+    contractSize: 1,
+    pipSize: 0.5,
+    unitLabel: 'Unidades (BNB)',
+    basePrice: 645.0,
+    volatility: 0.0024,
+  },
+  {
+    symbol: 'BINANCE:DOGEUSD',
+    shortName: 'DOGEUSD',
+    displayName: 'Dogecoin / Dólar Americano',
+    exchange: 'BINANCE',
+    twelveDataSymbol: 'DOGE/USD',
+    binanceSymbol: 'DOGEUSDT',
+    category: 'crypto',
+    decimals: 5,
+    tickSize: 0.00001,
+    contractSize: 1,
+    pipSize: 0.001,
+    unitLabel: 'Unidades (DOGE)',
+    basePrice: 0.38,
+    volatility: 0.0038,
+  },
+];
+
+export const PRESET_WATCHLISTS: WatchlistGroup[] = [
+  {
+    id: 'principal',
+    name: 'Lista Principal',
+    symbols: [
+      'OANDA:XAUUSD',
+      'FX:NAS100',
+      'FX:GBPJPY',
+      'FX:EURAUD',
+      'FX:USDCAD',
+      'FX:EURUSD',
+      'FX:GBPUSD',
+      'FX:USDJPY',
+      'CME_MINI:MNQ1!',
+      'BINANCE:BTCUSD',
+    ],
+  },
+  {
+    id: 'forex',
+    name: 'Forex Majors & Cruzados',
+    symbols: [
+      'FX:EURUSD',
+      'FX:GBPUSD',
+      'FX:USDJPY',
+      'FX:USDCHF',
+      'FX:USDCAD',
+      'FX:AUDUSD',
+      'FX:NZDUSD',
+      'FX:GBPJPY',
+      'FX:EURJPY',
+      'FX:USDBRL',
+    ],
+  },
+  {
+    id: 'crypto',
+    name: 'Criptomoedas (24/7)',
+    symbols: [
+      'BINANCE:BTCUSD',
+      'BINANCE:ETHUSD',
+      'BINANCE:SOLUSD',
+      'BINANCE:XRPUSD',
+      'BINANCE:BNBUSD',
+      'BINANCE:DOGEUSD',
+    ],
+  },
+  {
+    id: 'b3',
+    name: 'Brasil (B3)',
+    symbols: [
+      'BMFBOVESPA:IBOV',
+      'BMFBOVESPA:PETR4',
+      'BMFBOVESPA:VALE3',
+      'BMFBOVESPA:ITUB4',
+      'FX:USDBRL',
+    ],
+  },
+  {
+    id: 'usa',
+    name: 'Índices & Ações EUA',
+    symbols: [
+      'SP:SPX',
+      'NASDAQ:NDX',
+      'TVC:DXY',
+      'NASDAQ:QQQ',
+      'AMEX:SPY',
+      'NASDAQ:AAPL',
+      'NASDAQ:NVDA',
+      'NASDAQ:TSLA',
+      'TVC:USOIL',
+    ],
   },
 ];
 
@@ -475,29 +761,39 @@ export function getAssetConfig(symbol: string): AssetConfig {
     (a) =>
       a.symbol.toUpperCase() === upper ||
       a.shortName.toUpperCase() === upper ||
-      a.twelveDataSymbol.toUpperCase() === normalizedTd
+      a.twelveDataSymbol.toUpperCase() === normalizedTd ||
+      (a.yahooSymbol && a.yahooSymbol.toUpperCase() === upper) ||
+      (a.binanceSymbol && a.binanceSymbol.toUpperCase() === upper)
   );
   if (found) return found;
 
   const [maybeExchange, maybeTicker] = upper.includes(':')
     ? upper.split(':')
-    : ['TWELVE', upper];
+    : [upper.endsWith('.SA') ? 'B3' : 'GLOBAL', upper];
 
   const isSlashPair = normalizedTd.includes('/');
   const isJpy = normalizedTd.endsWith('/JPY');
   const isMetal =
     normalizedTd.startsWith('XAU/') || normalizedTd.startsWith('XAG/');
+  const isBinanceExplicit =
+    maybeExchange === 'BINANCE' || maybeTicker.endsWith('USDT');
   const isCrypto =
+    isBinanceExplicit ||
     normalizedTd.startsWith('BTC/') ||
     normalizedTd.startsWith('ETH/') ||
-    normalizedTd.startsWith('SOL/');
-  const isBrl = normalizedTd.endsWith('/BRL');
+    normalizedTd.startsWith('SOL/') ||
+    normalizedTd.startsWith('XRP/') ||
+    normalizedTd.startsWith('BNB/') ||
+    normalizedTd.startsWith('DOGE/');
+  const isBrl = normalizedTd.endsWith('/BRL') || maybeTicker.endsWith('.SA');
 
   let category: AssetCategory = 'etf';
   let decimals = 2;
   let pipSize = 0.01;
   let contractSize = 1;
   let unitLabel = 'Ações / Unidades';
+  let yahooSymbol: string | undefined;
+  let binanceSymbol: string | undefined;
 
   if (isMetal) {
     category = 'metal';
@@ -505,26 +801,39 @@ export function getAssetConfig(symbol: string): AssetConfig {
     pipSize = 0.1;
     contractSize = 100;
     unitLabel = 'Lotes (100 oz)';
+    yahooSymbol = normalizedTd.startsWith('XAU/') ? 'GC=F' : 'SI=F';
   } else if (isCrypto) {
     category = 'crypto';
-    decimals = 2;
+    decimals = maybeTicker.includes('DOGE') || maybeTicker.includes('XRP') ? 4 : 2;
     pipSize = 1;
     contractSize = 1;
     unitLabel = 'Unidades';
+    const baseCrypto = maybeTicker.replace('/USD', '').replace('USDT', '').replace('USD', '');
+    binanceSymbol = maybeTicker.endsWith('USDT') ? maybeTicker : `${baseCrypto}USDT`;
   } else if (isSlashPair) {
     category = isJpy ? 'forex_jpy' : 'forex';
     decimals = isJpy ? 3 : isBrl ? 4 : 5;
     pipSize = isJpy ? 0.01 : 0.0001;
     contractSize = 100000;
     unitLabel = 'Lotes Padrão (100k)';
+    yahooSymbol = `${normalizedTd.replace('/', '')}=X`;
+  } else {
+    yahooSymbol =
+      maybeExchange === 'SAO' || maybeExchange === 'BMFBOVESPA' || maybeExchange === 'B3'
+        ? maybeTicker.endsWith('.SA')
+          ? maybeTicker
+          : `${maybeTicker}.SA`
+        : maybeTicker;
   }
 
   return {
     symbol: upper,
-    shortName: maybeTicker.replace('/', ''),
+    shortName: maybeTicker.replace('/', '').replace('.SA', ''),
     displayName: normalizedTd,
     exchange: maybeExchange,
     twelveDataSymbol: normalizedTd,
+    yahooSymbol,
+    binanceSymbol,
     category,
     decimals,
     tickSize: Number((10 ** -decimals).toFixed(decimals)),

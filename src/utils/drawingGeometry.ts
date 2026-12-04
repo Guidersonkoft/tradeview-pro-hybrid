@@ -81,6 +81,13 @@ function shiftVertices(
   }));
 }
 
+export interface DrawingHandle {
+  handleId: string;
+  x: number;
+  y: number;
+  cursor: string;
+}
+
 export function hitTestDrawings(
   drawings: ChartDrawing[],
   px: number,
@@ -91,6 +98,7 @@ export function hitTestDrawings(
 ): string | null {
   for (let i = drawings.length - 1; i >= 0; i--) {
     const d = drawings[i];
+    if (d.hidden) continue;
     if (d.kind === 'hline') {
       const y = series.priceToCoordinate(d.price);
       if (y !== null && Math.abs(py - y) <= tolerance) return d.id;
@@ -593,6 +601,394 @@ export function translateDrawingByDelta(
         boxPrice: r(d.boxPrice + deltaPrice),
       };
   }
+}
+
+export function getDrawingHandles(
+  d: ChartDrawing,
+  chart: IChartApi,
+  series: ISeriesApi<SeriesType>
+): DrawingHandle[] {
+  if (d.hidden) return [];
+  const handles: DrawingHandle[] = [];
+  const midXFallback = Math.max(120, ((chart.timeScale().width?.() ?? 600) / 2));
+
+  const pushIfValid = (
+    handleId: string,
+    x: number | null,
+    y: number | null,
+    cursor = 'pointer'
+  ) => {
+    if (x !== null && y !== null && Number.isFinite(x) && Number.isFinite(y)) {
+      handles.push({ handleId, x, y, cursor });
+    }
+  };
+
+  switch (d.kind) {
+    case 'hline':
+      pushIfValid('price', midXFallback, series.priceToCoordinate(d.price), 'ns-resize');
+      break;
+    case 'hray':
+      pushIfValid(
+        'start',
+        resolveX(chart, d.startTime, d.startLogical),
+        series.priceToCoordinate(d.price),
+        'move'
+      );
+      break;
+    case 'vline':
+      pushIfValid('time', resolveX(chart, d.time, d.logical), 140, 'ew-resize');
+      break;
+    case 'crossline':
+      pushIfValid(
+        'anchor',
+        resolveX(chart, d.time, d.logical),
+        series.priceToCoordinate(d.price),
+        'move'
+      );
+      break;
+    case 'trendline':
+    case 'ray':
+    case 'infoline':
+    case 'extline':
+    case 'trendangle':
+    case 'arrow':
+    case 'regtrend':
+    case 'fib':
+    case 'fibtime':
+    case 'fibfan':
+    case 'fibcircles':
+    case 'fibarcs':
+    case 'gannbox':
+    case 'gannsquare':
+    case 'gannfan':
+    case 'ellipse':
+    case 'pricerange':
+    case 'daterange':
+    case 'datepricerange':
+    case 'measure':
+      pushIfValid(
+        'start',
+        resolveX(chart, d.startTime, d.startLogical),
+        series.priceToCoordinate(d.startPrice),
+        'grab'
+      );
+      pushIfValid(
+        'end',
+        resolveX(chart, d.endTime, d.endLogical),
+        series.priceToCoordinate(d.endPrice),
+        'grab'
+      );
+      break;
+    case 'channel':
+    case 'disjointchannel':
+      pushIfValid(
+        'start',
+        resolveX(chart, d.startTime, d.startLogical),
+        series.priceToCoordinate(d.startPrice),
+        'grab'
+      );
+      pushIfValid(
+        'end',
+        resolveX(chart, d.endTime, d.endLogical),
+        series.priceToCoordinate(d.endPrice),
+        'grab'
+      );
+      pushIfValid(
+        'offset',
+        resolveX(chart, d.startTime, d.startLogical),
+        series.priceToCoordinate(d.startPrice + d.offsetPrice),
+        'ns-resize'
+      );
+      break;
+    case 'flatchannel':
+      pushIfValid(
+        'start',
+        resolveX(chart, d.startTime, d.startLogical),
+        series.priceToCoordinate(d.startPrice),
+        'grab'
+      );
+      pushIfValid(
+        'end',
+        resolveX(chart, d.endTime, d.endLogical),
+        series.priceToCoordinate(d.endPrice),
+        'grab'
+      );
+      pushIfValid(
+        'offset',
+        resolveX(chart, d.endTime, d.endLogical),
+        series.priceToCoordinate(d.flatPrice),
+        'ns-resize'
+      );
+      break;
+    case 'pitchfork':
+    case 'schiff':
+    case 'modschiff':
+    case 'insidepitchfork':
+      pushIfValid(
+        'p0',
+        resolveX(chart, d.p0Time, d.p0Logical),
+        series.priceToCoordinate(d.p0Price),
+        'grab'
+      );
+      pushIfValid(
+        'p1',
+        resolveX(chart, d.p1Time, d.p1Logical),
+        series.priceToCoordinate(d.p1Price),
+        'grab'
+      );
+      pushIfValid(
+        'p2',
+        resolveX(chart, d.p2Time, d.p2Logical),
+        series.priceToCoordinate(d.p2Price),
+        'grab'
+      );
+      break;
+    case 'fibext':
+    case 'fibchannel':
+    case 'rotatedrect':
+    case 'triangle':
+    case 'arc':
+    case 'path':
+    case 'xabcd':
+    case 'headshoulders':
+    case 'elliottimpulse':
+    case 'elliottabc':
+      d.points.forEach((pt, idx) => {
+        pushIfValid(
+          `pt-${idx}`,
+          resolveX(chart, pt.time, pt.logical),
+          series.priceToCoordinate(pt.price),
+          'grab'
+        );
+      });
+      break;
+    case 'rect': {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const x2 = resolveX(chart, d.endTime, d.endLogical);
+      const y1 = series.priceToCoordinate(d.topPrice);
+      const y2 = series.priceToCoordinate(d.bottomPrice);
+      pushIfValid('tl', x1, y1, 'nwse-resize');
+      pushIfValid('tr', x2, y1, 'nesw-resize');
+      pushIfValid('bl', x1, y2, 'nesw-resize');
+      pushIfValid('br', x2, y2, 'nwse-resize');
+      break;
+    }
+    case 'long':
+    case 'short': {
+      const x1 = resolveX(chart, d.startTime, d.startLogical);
+      const rawX2 = resolveX(chart, d.endTime, d.endLogical);
+      const x2 = x1 !== null && rawX2 !== null ? Math.max(x1 + 68, rawX2) : rawX2;
+      const mx = x1 !== null && x2 !== null ? (x1 + x2) / 2 : x1;
+      pushIfValid('entry', x1, series.priceToCoordinate(d.entry), 'move');
+      pushIfValid('right', x2, series.priceToCoordinate(d.entry), 'ew-resize');
+      pushIfValid('stop', mx, series.priceToCoordinate(d.stopLoss), 'ns-resize');
+      pushIfValid('target', mx, series.priceToCoordinate(d.takeProfit), 'ns-resize');
+      break;
+    }
+    case 'text':
+    case 'pricelabel':
+    case 'arrowup':
+    case 'arrowdown':
+      pushIfValid(
+        'anchor',
+        resolveX(chart, d.time, d.logical),
+        series.priceToCoordinate(d.price),
+        'move'
+      );
+      break;
+    case 'callout':
+      pushIfValid(
+        'anchor',
+        resolveX(chart, d.anchorTime, d.anchorLogical),
+        series.priceToCoordinate(d.anchorPrice),
+        'grab'
+      );
+      pushIfValid(
+        'box',
+        resolveX(chart, d.boxTime, d.boxLogical),
+        series.priceToCoordinate(d.boxPrice),
+        'move'
+      );
+      break;
+    case 'brush':
+    case 'highlighter':
+      break;
+  }
+
+  return handles;
+}
+
+export function hitTestDrawingHandle(
+  d: ChartDrawing,
+  px: number,
+  py: number,
+  chart: IChartApi,
+  series: ISeriesApi<SeriesType>,
+  tolerance = 9
+): string | null {
+  const handles = getDrawingHandles(d, chart, series);
+  let bestId: string | null = null;
+  let bestDist = tolerance;
+  for (const h of handles) {
+    const dist = Math.hypot(px - h.x, py - h.y);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      bestId = h.handleId;
+    }
+  }
+  return bestId;
+}
+
+export function updateDrawingHandle(
+  d: ChartDrawing,
+  handleId: string,
+  price: number,
+  time: number,
+  logical: number,
+  decimals: number
+): ChartDrawing {
+  const r = (v: number) => Number(v.toFixed(decimals));
+  const roundT = Math.round(time);
+  const roundedP = r(price);
+
+  switch (d.kind) {
+    case 'hline':
+      return { ...d, price: roundedP };
+    case 'hray':
+      return { ...d, startTime: roundT, startLogical: logical, price: roundedP };
+    case 'vline':
+      return { ...d, time: roundT, logical };
+    case 'crossline':
+      return { ...d, time: roundT, logical, price: roundedP };
+    case 'trendline':
+    case 'ray':
+    case 'infoline':
+    case 'extline':
+    case 'trendangle':
+    case 'arrow':
+    case 'regtrend':
+    case 'fib':
+    case 'fibtime':
+    case 'fibfan':
+    case 'fibcircles':
+    case 'fibarcs':
+    case 'gannbox':
+    case 'gannsquare':
+    case 'gannfan':
+    case 'ellipse':
+    case 'pricerange':
+    case 'daterange':
+    case 'datepricerange':
+    case 'measure':
+      if (handleId === 'start') {
+        return { ...d, startTime: roundT, startLogical: logical, startPrice: roundedP };
+      }
+      return { ...d, endTime: roundT, endLogical: logical, endPrice: roundedP };
+    case 'channel':
+    case 'disjointchannel':
+      if (handleId === 'start') {
+        return { ...d, startTime: roundT, startLogical: logical, startPrice: roundedP };
+      }
+      if (handleId === 'end') {
+        return { ...d, endTime: roundT, endLogical: logical, endPrice: roundedP };
+      }
+      return { ...d, offsetPrice: r(roundedP - d.startPrice) };
+    case 'flatchannel':
+      if (handleId === 'start') {
+        return { ...d, startTime: roundT, startLogical: logical, startPrice: roundedP };
+      }
+      if (handleId === 'end') {
+        return { ...d, endTime: roundT, endLogical: logical, endPrice: roundedP };
+      }
+      return { ...d, flatPrice: roundedP };
+    case 'pitchfork':
+    case 'schiff':
+    case 'modschiff':
+    case 'insidepitchfork':
+      if (handleId === 'p0') {
+        return { ...d, p0Time: roundT, p0Logical: logical, p0Price: roundedP };
+      }
+      if (handleId === 'p1') {
+        return { ...d, p1Time: roundT, p1Logical: logical, p1Price: roundedP };
+      }
+      return { ...d, p2Time: roundT, p2Logical: logical, p2Price: roundedP };
+    case 'fibext':
+    case 'fibchannel':
+    case 'rotatedrect':
+    case 'triangle':
+    case 'arc':
+    case 'path':
+    case 'xabcd':
+    case 'headshoulders':
+    case 'elliottimpulse':
+    case 'elliottabc': {
+      const idx = Number(handleId.replace('pt-', ''));
+      if (!Number.isInteger(idx) || idx < 0 || idx >= d.points.length) return d;
+      const nextPts = d.points.map((pt, i) =>
+        i === idx ? { time: roundT, logical, price: roundedP } : pt
+      );
+      return { ...d, points: nextPts };
+    }
+    case 'rect':
+      if (handleId === 'tl') {
+        return { ...d, startTime: roundT, startLogical: logical, topPrice: roundedP };
+      }
+      if (handleId === 'tr') {
+        return { ...d, endTime: roundT, endLogical: logical, topPrice: roundedP };
+      }
+      if (handleId === 'bl') {
+        return { ...d, startTime: roundT, startLogical: logical, bottomPrice: roundedP };
+      }
+      return { ...d, endTime: roundT, endLogical: logical, bottomPrice: roundedP };
+    case 'long':
+    case 'short':
+      if (handleId === 'entry') {
+        return { ...d, startTime: roundT, startLogical: logical, entry: roundedP };
+      }
+      if (handleId === 'right') {
+        return { ...d, endTime: roundT, endLogical: logical };
+      }
+      if (handleId === 'stop') {
+        return { ...d, stopLoss: roundedP };
+      }
+      return { ...d, takeProfit: roundedP };
+    case 'text':
+    case 'pricelabel':
+    case 'arrowup':
+    case 'arrowdown':
+      return { ...d, time: roundT, logical, price: roundedP };
+    case 'callout':
+      if (handleId === 'anchor') {
+        return {
+          ...d,
+          anchorTime: roundT,
+          anchorLogical: logical,
+          anchorPrice: roundedP,
+        };
+      }
+      return {
+        ...d,
+        boxTime: roundT,
+        boxLogical: logical,
+        boxPrice: roundedP,
+      };
+    case 'brush':
+    case 'highlighter':
+      return d;
+  }
+}
+
+export function cloneDrawing(
+  d: ChartDrawing,
+  priceShift: number,
+  decimals: number
+): ChartDrawing {
+  const shifted = translateDrawingByDelta(d, priceShift, 0, 2, decimals);
+  return {
+    ...shifted,
+    id: `${d.kind}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    locked: false,
+  };
 }
 
 export function calculatePaperPnl(

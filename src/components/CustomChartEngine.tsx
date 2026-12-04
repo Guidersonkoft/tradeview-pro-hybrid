@@ -14,6 +14,7 @@ import {
   IPriceLine,
   ISeriesApi,
   LineStyle,
+  LineType,
   PriceScaleMode,
   SeriesType,
   Time,
@@ -21,14 +22,25 @@ import {
   createChart,
 } from 'lightweight-charts';
 import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronsRight,
+  Copy,
+  Eye,
+  EyeOff,
+  Lock,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Scissors,
   Settings,
   StepForward,
   Trash2,
+  Unlock,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   ALL_TIMEFRAMES,
@@ -51,8 +63,10 @@ import {
   DataSourceStatus,
   DrawingLineStyle,
   DrawingTool,
+  IndicatorParams,
   OverlaySettings,
   PanelConfig,
+  PaperPendingOrder,
   PaperPosition,
   PriceAlert,
   PriceScaleModeKey,
@@ -64,8 +78,12 @@ import { hexToRgba, isLightHexColor } from '../utils/appearancePresets';
 import { HybridOverlayPrimitive } from '../utils/chartPrimitives';
 import {
   calculatePaperPnl,
+  cloneDrawing,
+  getDrawingHandles,
+  hitTestDrawingHandle,
   hitTestDrawings,
   translateDrawingByDelta,
+  updateDrawingHandle,
 } from '../utils/drawingGeometry';
 import { calculateAutoTakeProfit } from '../utils/riskMath';
 import {
@@ -74,16 +92,43 @@ import {
   detectFVGAndIFVG,
 } from '../utils/smcIndicators';
 import {
+  computeATR,
   computeBollingerBands,
+  computeDonchian,
   computeEMA,
+  computeIchimoku,
+  computeKeltner,
   computeMACD,
+  computeParabolicSAR,
+  computePivotPoints,
   computePreviousDayHighLow,
   computeRSI,
+  computeSMA,
+  computeStochastic,
   computeSupertrend,
   computeVWAP,
   toHeikinAshi,
 } from '../utils/technicalIndicators';
 import { ChartContextMenu } from './ChartContextMenu';
+import { DrawingSettingsModal } from './DrawingSettingsModal';
+
+export const DEFAULT_INDICATOR_PARAMS: IndicatorParams = {
+  ema9Period: 9,
+  ema20Period: 20,
+  ema50Period: 50,
+  ema200Period: 200,
+  sma20Period: 20,
+  sma50Period: 50,
+  sma200Period: 200,
+  bbPeriod: 20,
+  bbMult: 2,
+  rsiPeriod: 14,
+  stochPeriod: 14,
+  atrPeriod: 14,
+  donchianPeriod: 20,
+  keltnerPeriod: 20,
+  colors: {},
+};
 
 export interface CustomChartEngineHandle {
   applyRangePreset: (preset: RangePreset) => void;
@@ -103,6 +148,7 @@ interface CustomChartEngineProps {
   chartStyle: ChartStyle;
   priceScaleMode: PriceScaleModeKey;
   autoScale: boolean;
+  invertScale?: boolean;
   appearance: ChartAppearanceSettings;
   activeTool: DrawingTool;
   magnetEnabled: boolean;
@@ -110,10 +156,13 @@ interface CustomChartEngineProps {
   drawingsLocked: boolean;
   drawingsVisible: boolean;
   overlays: OverlaySettings;
+  indicatorParams?: IndicatorParams;
+  hiddenOverlays?: Partial<Record<keyof OverlaySettings, boolean>>;
   drawings: ChartDrawing[];
   alerts: PriceAlert[];
   compareSymbols: string[];
   paperPositions: PaperPosition[];
+  paperPendingOrders?: PaperPendingOrder[];
   orderQty: number;
   onFocus: () => void;
   onSymbolChange: (symbol: string) => void;
@@ -125,6 +174,8 @@ interface CustomChartEngineProps {
   onToggleDrawingsVisible: () => void;
   onSelectTool: (tool: DrawingTool) => void;
   onToggleOverlay: (key: keyof OverlaySettings) => void;
+  onToggleHideOverlay?: (key: keyof OverlaySettings) => void;
+  onUpdateIndicatorParams?: (next: IndicatorParams) => void;
   onRemoveCompareSymbol: (symbol: string) => void;
   onCreateAlertAtPrice: (symbol: string, price: number) => void;
   onPlacePaperOrder: (
@@ -133,6 +184,14 @@ interface CustomChartEngineProps {
     qty: number,
     price: number
   ) => void;
+  onPlacePendingOrder?: (
+    symbol: string,
+    side: 'buy' | 'sell',
+    type: 'limit' | 'stop',
+    qty: number,
+    triggerPrice: number
+  ) => void;
+  onCancelPendingOrder?: (id: string) => void;
   onOpenSettings: () => void;
   onCrosshairTimeChange: (panelId: string, timeSec: number | null) => void;
   onReplayStateChange: (active: boolean) => void;
@@ -530,6 +589,7 @@ interface ContextMenuState {
   x: number;
   y: number;
   price: number;
+  hitDrawingId?: string | null;
 }
 
 type ReplayPhase = 'off' | 'selecting' | 'paused' | 'playing';
@@ -586,6 +646,7 @@ export const CustomChartEngine = forwardRef<
     chartStyle,
     priceScaleMode,
     autoScale,
+    invertScale = false,
     appearance,
     activeTool,
     magnetEnabled,
@@ -593,10 +654,13 @@ export const CustomChartEngine = forwardRef<
     drawingsLocked,
     drawingsVisible,
     overlays,
+    indicatorParams = DEFAULT_INDICATOR_PARAMS,
+    hiddenOverlays = {},
     drawings,
     alerts,
     compareSymbols,
     paperPositions,
+    paperPendingOrders = [],
     orderQty,
     onFocus,
     onSymbolChange,
@@ -608,9 +672,12 @@ export const CustomChartEngine = forwardRef<
     onToggleDrawingsVisible,
     onSelectTool,
     onToggleOverlay,
+    onToggleHideOverlay,
+    onUpdateIndicatorParams,
     onRemoveCompareSymbol,
     onCreateAlertAtPrice,
     onPlacePaperOrder,
+    onPlacePendingOrder,
     onOpenSettings,
     onCrosshairTimeChange,
     onReplayStateChange,
@@ -622,16 +689,33 @@ export const CustomChartEngine = forwardRef<
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
   const macdContainerRef = useRef<HTMLDivElement>(null);
+  const stochContainerRef = useRef<HTMLDivElement>(null);
+  const atrContainerRef = useRef<HTMLDivElement>(null);
 
   const chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+  const ema9SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const ema20SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const ema50SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const ema200SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const sma20SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const sma50SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const sma200SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const bbUpperRef = useRef<ISeriesApi<'Line'> | null>(null);
   const bbMiddleRef = useRef<ISeriesApi<'Line'> | null>(null);
   const bbLowerRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const donchianUpperRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const donchianMiddleRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const donchianLowerRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const keltnerUpperRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const keltnerMiddleRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const keltnerLowerRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const ichimokuTenkanRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const ichimokuKijunRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const ichimokuSenkouARef = useRef<ISeriesApi<'Line'> | null>(null);
+  const ichimokuSenkouBRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const psarSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const vwapSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const supertrendSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const compareSeriesMapRef = useRef<Map<string, ISeriesApi<'Line'>>>(
@@ -646,6 +730,13 @@ export const CustomChartEngine = forwardRef<
   const macdSignalRef = useRef<ISeriesApi<'Line'> | null>(null);
   const macdHistRef = useRef<ISeriesApi<'Histogram'> | null>(null);
 
+  const stochChartRef = useRef<IChartApi | null>(null);
+  const stochKRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const stochDRef = useRef<ISeriesApi<'Line'> | null>(null);
+
+  const atrChartRef = useRef<IChartApi | null>(null);
+  const atrSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+
   const primitiveRef = useRef<HybridOverlayPrimitive | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const externalSyncLockRef = useRef<boolean>(false);
@@ -653,7 +744,7 @@ export const CustomChartEngine = forwardRef<
   const [fullCandles, setFullCandles] = useState<Candle[]>([]);
   const [h4Candles, setH4Candles] = useState<Candle[]>([]);
   const [hoverCandle, setHoverCandle] = useState<Candle | null>(null);
-  const [, setFeedStatus] = useState<DataSourceStatus>(
+  const [feedStatus, setFeedStatus] = useState<DataSourceStatus>(
     apiKey ? 'live_ws' : 'demo'
   );
   const [loading, setLoading] = useState<boolean>(true);
@@ -669,21 +760,35 @@ export const CustomChartEngine = forwardRef<
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(
     null
   );
+  const [editingDrawingId, setEditingDrawingId] = useState<string | null>(null);
+  const [editingIndicatorKey, setEditingIndicatorKey] = useState<keyof OverlaySettings | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [livePriceY, setLivePriceY] = useState<number | null>(null);
+  const [isScrolledBack, setIsScrolledBack] = useState<boolean>(false);
+  const [hoverAxisPoint, setHoverAxisPoint] = useState<{ y: number; price: number } | null>(null);
+  const [axisQuickOpen, setAxisQuickOpen] = useState<boolean>(false);
 
   // Bar Replay State
   const [replayPhase, setReplayPhase] = useState<ReplayPhase>('off');
   const [replayIndex, setReplayIndex] = useState<number>(0);
   const [replaySpeed, setReplaySpeed] = useState<number>(1);
 
-  // Drag state for moving selected drawing
+  // Drag state for moving selected drawing or dragging a specific vertex handle
   const dragStateRef = useRef<{
     drawing: ChartDrawing;
     startPrice: number;
     startTime: number;
     startLogical: number;
   } | null>(null);
+
+  const handleDragRef = useRef<{
+    drawing: ChartDrawing;
+    handleId: string;
+  } | null>(null);
+
+  const shiftMeasureRef = useRef<AnchorPoint | null>(null);
+  const selectedDrawingIdRef = useRef<string | null>(null);
+  selectedDrawingIdRef.current = selectedDrawingId;
 
   // Freehand brush/highlighter draft
   const freehandDraftRef = useRef<{
@@ -834,8 +939,30 @@ export const CustomChartEngine = forwardRef<
       rawCandles: Candle[]
     ) => {
       if (rawCandles.length === 0) return;
-      if (style === 'line' || style === 'area') {
+      if (
+        style === 'line' ||
+        style === 'line_markers' ||
+        style === 'stepline' ||
+        style === 'area' ||
+        style === 'hlc_area' ||
+        style === 'baseline'
+      ) {
+        if (style === 'baseline') {
+          const basePrice = rawCandles[0].open;
+          series.applyOptions({
+            baseValue: { type: 'price', price: basePrice },
+          });
+        }
         series.setData(rawCandles.map(toLinePoint));
+      } else if (style === 'columns') {
+        const app = appearanceRef.current;
+        series.setData(
+          rawCandles.map((c) => ({
+            time: c.time as UTCTimestamp,
+            value: c.close,
+            color: c.close >= c.open ? app.upColor : app.downColor,
+          }))
+        );
       } else if (style === 'heikin_ashi') {
         series.setData(toHeikinAshi(rawCandles).map(toChartCandle));
       } else {
@@ -878,7 +1005,7 @@ export const CustomChartEngine = forwardRef<
         if (!chart) return;
         const canvas = chart.takeScreenshot();
         const link = document.createElement('a');
-        link.download = `TradeView_${assetRef.current.shortName}_${timeframeRef.current}.png`;
+        link.download = `Supercharts_${assetRef.current.shortName}_${timeframeRef.current}.png`;
         link.href = canvas.toDataURL('image/png');
         link.click();
       },
@@ -1054,6 +1181,12 @@ export const CustomChartEngine = forwardRef<
       scaleMargins: { top: 0.84, bottom: 0 },
     });
 
+    const ema9Series = chart.addLineSeries({
+      color: '#38bdf8',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
     const ema20Series = chart.addLineSeries({
       color: '#2962ff',
       lineWidth: 1,
@@ -1068,6 +1201,24 @@ export const CustomChartEngine = forwardRef<
     });
     const ema200Series = chart.addLineSeries({
       color: '#e11d48',
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const sma20Series = chart.addLineSeries({
+      color: '#34d399',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const sma50Series = chart.addLineSeries({
+      color: '#fb923c',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const sma200Series = chart.addLineSeries({
+      color: '#f43f5e',
       lineWidth: 2,
       priceLineVisible: false,
       lastValueVisible: false,
@@ -1091,6 +1242,79 @@ export const CustomChartEngine = forwardRef<
       priceLineVisible: false,
       lastValueVisible: false,
     });
+    const donchianUpper = chart.addLineSeries({
+      color: 'rgba(99, 102, 241, 0.8)',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const donchianMiddle = chart.addLineSeries({
+      color: 'rgba(99, 102, 241, 0.45)',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const donchianLower = chart.addLineSeries({
+      color: 'rgba(99, 102, 241, 0.8)',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const keltnerUpper = chart.addLineSeries({
+      color: 'rgba(139, 92, 246, 0.8)',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const keltnerMiddle = chart.addLineSeries({
+      color: 'rgba(139, 92, 246, 0.45)',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dotted,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const keltnerLower = chart.addLineSeries({
+      color: 'rgba(139, 92, 246, 0.8)',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const ichimokuTenkan = chart.addLineSeries({
+      color: '#ef4444',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const ichimokuKijun = chart.addLineSeries({
+      color: '#2962ff',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const ichimokuSenkouA = chart.addLineSeries({
+      color: 'rgba(8, 153, 129, 0.7)',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const ichimokuSenkouB = chart.addLineSeries({
+      color: 'rgba(242, 54, 69, 0.7)',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    const psarSeries = chart.addLineSeries({
+      color: '#fbbf24',
+      lineWidth: 1,
+      lineVisible: false,
+      pointMarkersVisible: true,
+      pointMarkersRadius: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
     const vwapSeries = chart.addLineSeries({
       color: '#ec4899',
       lineWidth: 1,
@@ -1108,12 +1332,27 @@ export const CustomChartEngine = forwardRef<
 
     chartRef.current = chart;
     volumeSeriesRef.current = volumeSeries;
+    ema9SeriesRef.current = ema9Series;
     ema20SeriesRef.current = ema20Series;
     ema50SeriesRef.current = ema50Series;
     ema200SeriesRef.current = ema200Series;
+    sma20SeriesRef.current = sma20Series;
+    sma50SeriesRef.current = sma50Series;
+    sma200SeriesRef.current = sma200Series;
     bbUpperRef.current = bbUpper;
     bbMiddleRef.current = bbMiddle;
     bbLowerRef.current = bbLower;
+    donchianUpperRef.current = donchianUpper;
+    donchianMiddleRef.current = donchianMiddle;
+    donchianLowerRef.current = donchianLower;
+    keltnerUpperRef.current = keltnerUpper;
+    keltnerMiddleRef.current = keltnerMiddle;
+    keltnerLowerRef.current = keltnerLower;
+    ichimokuTenkanRef.current = ichimokuTenkan;
+    ichimokuKijunRef.current = ichimokuKijun;
+    ichimokuSenkouARef.current = ichimokuSenkouA;
+    ichimokuSenkouBRef.current = ichimokuSenkouB;
+    psarSeriesRef.current = psarSeries;
     vwapSeriesRef.current = vwapSeries;
     supertrendSeriesRef.current = supertrendSeries;
     primitiveRef.current = primitive;
@@ -1221,6 +1460,18 @@ export const CustomChartEngine = forwardRef<
         }
       } else {
         setHoverCandle(null);
+      }
+
+      if (param.point) {
+        const axisPrice = mSeries.coordinateToPrice(param.point.y);
+        if (axisPrice !== null && Number.isFinite(axisPrice)) {
+          setHoverAxisPoint({
+            y: Math.round(param.point.y),
+            price: Number(axisPrice.toFixed(assetRef.current.decimals)),
+          });
+        }
+      } else {
+        setHoverAxisPoint(null);
       }
 
       const anchor = pendingAnchorRef.current;
@@ -1381,6 +1632,18 @@ export const CustomChartEngine = forwardRef<
       }
 
       const nextPoint: AnchorPoint = { time, logical, price: curPrice };
+      if (param.point) {
+        const axisPrice = mSeries.coordinateToPrice(param.point.y);
+        if (axisPrice !== null && Number.isFinite(axisPrice)) {
+          setHoverAxisPoint({
+            y: Math.round(param.point.y),
+            price: Number(axisPrice.toFixed(assetRef.current.decimals)),
+          });
+        }
+      } else {
+        setHoverAxisPoint(null);
+      }
+
       const anchor = pendingAnchorRef.current;
       const accumulated =
         anchor && anchor.tool === tool
@@ -1442,7 +1705,7 @@ export const CustomChartEngine = forwardRef<
     chart.subscribeCrosshairMove(handleCrosshairMove);
     chart.subscribeClick(handleClick);
 
-    // Freehand brush/highlighter drawing & drag-to-move selected drawing
+    // Interactive drawing handles, Shift quick-measure, freehand brush & drag-to-move
     const onMouseDown = (e: MouseEvent) => {
       if (e.button !== 0 || lockedRef.current) {
         return;
@@ -1454,6 +1717,28 @@ export const CustomChartEngine = forwardRef<
       const rect = container.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
+
+      if (e.shiftKey && activeTool === 'crosshair') {
+        const rawPrice = mSeries.coordinateToPrice(py);
+        if (rawPrice === null) return;
+        const { time, logical } = resolveTimeAndLogical(undefined, px);
+        const curPrice = Number(rawPrice.toFixed(assetRef.current.decimals));
+        shiftMeasureRef.current = { time, logical, price: curPrice };
+        setPreviewDrawing({
+          id: '__shift_measure__',
+          kind: 'measure',
+          startTime: time,
+          endTime: time,
+          startLogical: logical,
+          endLogical: logical,
+          startPrice: curPrice,
+          endPrice: curPrice,
+        });
+        chart.applyOptions({
+          handleScroll: { mouseWheel: true, pressedMouseMove: false },
+        });
+        return;
+      }
 
       if (activeTool === 'brush' || activeTool === 'highlighter') {
         const rawPrice = mSeries.coordinateToPrice(py);
@@ -1482,6 +1767,23 @@ export const CustomChartEngine = forwardRef<
         return;
       }
 
+      // 1. Check handles on currently selected drawing first
+      const selId = selectedDrawingIdRef.current;
+      if (selId) {
+        const sel = drawingsRef.current.find((d) => d.id === selId);
+        if (sel && !sel.locked) {
+          const hitHandle = hitTestDrawingHandle(sel, px, py, chart, mSeries);
+          if (hitHandle) {
+            handleDragRef.current = { drawing: sel, handleId: hitHandle };
+            chart.applyOptions({
+              handleScroll: { mouseWheel: true, pressedMouseMove: false },
+            });
+            return;
+          }
+        }
+      }
+
+      // 2. Check whole-drawing body hit
       const hitId = hitTestDrawings(
         drawingsRef.current,
         px,
@@ -1492,8 +1794,11 @@ export const CustomChartEngine = forwardRef<
       if (!hitId) return;
 
       const target = drawingsRef.current.find((d) => d.id === hitId);
+      setSelectedDrawingId(hitId);
+      if (!target || target.locked) return;
+
       const startPrice = mSeries.coordinateToPrice(py);
-      if (!target || startPrice === null) return;
+      if (startPrice === null) return;
 
       const logicalCoord = chart.timeScale().coordinateToLogical(px);
       const step = TIMEFRAME_SECONDS[timeframeRef.current];
@@ -1504,7 +1809,6 @@ export const CustomChartEngine = forwardRef<
         ? last.time + Math.round(lNum - (list.length - 1)) * step
         : Math.floor(Date.now() / 1000);
 
-      setSelectedDrawingId(hitId);
       dragStateRef.current = {
         drawing: target,
         startPrice,
@@ -1518,11 +1822,32 @@ export const CustomChartEngine = forwardRef<
 
     const onMouseMove = (e: MouseEvent) => {
       const mSeries = mainSeriesRef.current;
+      if (!mSeries) return;
+      const rect = container.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+
+      if (shiftMeasureRef.current) {
+        const rawPrice = mSeries.coordinateToPrice(py);
+        if (rawPrice === null) return;
+        const { time, logical } = resolveTimeAndLogical(undefined, px);
+        const curPrice = Number(rawPrice.toFixed(assetRef.current.decimals));
+        const sm = shiftMeasureRef.current;
+        setPreviewDrawing({
+          id: '__shift_measure__',
+          kind: 'measure',
+          startTime: sm.time,
+          endTime: time,
+          startLogical: sm.logical,
+          endLogical: logical,
+          startPrice: sm.price,
+          endPrice: curPrice,
+        });
+        return;
+      }
+
       const freehand = freehandDraftRef.current;
-      if (freehand && mSeries) {
-        const rect = container.getBoundingClientRect();
-        const px = e.clientX - rect.left;
-        const py = e.clientY - rect.top;
+      if (freehand) {
         if (Math.hypot(px - freehand.lastPx, py - freehand.lastPy) < 3) {
           return;
         }
@@ -1541,31 +1866,100 @@ export const CustomChartEngine = forwardRef<
         return;
       }
 
+      const hDrag = handleDragRef.current;
+      if (hDrag) {
+        const rawPrice = mSeries.coordinateToPrice(py);
+        if (rawPrice === null) return;
+        const { time, logical } = resolveTimeAndLogical(undefined, px);
+        const snapped = snapPriceWithMagnet(rawPrice, time as unknown as Time);
+        const updated = updateDrawingHandle(
+          hDrag.drawing,
+          hDrag.handleId,
+          snapped,
+          time,
+          logical,
+          assetRef.current.decimals
+        );
+        hDrag.drawing = updated;
+        onUpdateDrawingRef.current(updated);
+        if (updated.kind === 'long' || updated.kind === 'short') {
+          onSyncRiskSetupRef.current({
+            symbol: assetRef.current.symbol,
+            side: updated.kind,
+            entry: updated.entry,
+            stopLoss: updated.stopLoss,
+            takeProfit: updated.takeProfit,
+            timestamp: Date.now(),
+          });
+        }
+        return;
+      }
+
       const drag = dragStateRef.current;
-      if (!drag || !mSeries) return;
-      const rect = container.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
-      const curPrice = mSeries.coordinateToPrice(py);
-      if (curPrice === null) return;
+      if (drag) {
+        const curPrice = mSeries.coordinateToPrice(py);
+        if (curPrice === null) return;
 
-      const logicalCoord = chart.timeScale().coordinateToLogical(px);
-      const lNum = logicalCoord !== null ? Number(logicalCoord) : drag.startLogical;
-      const deltaLogical = lNum - drag.startLogical;
-      const deltaTime = deltaLogical * TIMEFRAME_SECONDS[timeframeRef.current];
-      const deltaPrice = curPrice - drag.startPrice;
+        const logicalCoord = chart.timeScale().coordinateToLogical(px);
+        const lNum = logicalCoord !== null ? Number(logicalCoord) : drag.startLogical;
+        const deltaLogical = lNum - drag.startLogical;
+        const deltaTime = deltaLogical * TIMEFRAME_SECONDS[timeframeRef.current];
+        const deltaPrice = curPrice - drag.startPrice;
 
-      const moved = translateDrawingByDelta(
-        drag.drawing,
-        deltaPrice,
-        deltaTime,
-        deltaLogical,
-        assetRef.current.decimals
-      );
-      onUpdateDrawingRef.current(moved);
+        const moved = translateDrawingByDelta(
+          drag.drawing,
+          deltaPrice,
+          deltaTime,
+          deltaLogical,
+          assetRef.current.decimals
+        );
+        onUpdateDrawingRef.current(moved);
+        return;
+      }
+
+      // Hover cursor feedback in crosshair mode
+      if (
+        activeToolRef.current === 'crosshair' &&
+        px >= 0 &&
+        py >= 0 &&
+        px <= rect.width &&
+        py <= rect.height
+      ) {
+        const selId = selectedDrawingIdRef.current;
+        if (selId) {
+          const sel = drawingsRef.current.find((d) => d.id === selId);
+          if (sel && !sel.locked) {
+            const hId = hitTestDrawingHandle(sel, px, py, chart, mSeries);
+            if (hId) {
+              const handleMeta = getDrawingHandles(sel, chart, mSeries).find(
+                (h) => h.handleId === hId
+              );
+              container.style.cursor = handleMeta?.cursor ?? 'pointer';
+              return;
+            }
+          }
+        }
+        const hitBody = hitTestDrawings(
+          drawingsRef.current,
+          px,
+          py,
+          chart,
+          mSeries
+        );
+        container.style.cursor = hitBody ? 'pointer' : 'crosshair';
+      }
     };
 
     const onMouseUp = () => {
+      if (shiftMeasureRef.current) {
+        shiftMeasureRef.current = null;
+        setPreviewDrawing(null);
+        chart.applyOptions({
+          handleScroll: { mouseWheel: true, pressedMouseMove: true },
+        });
+        return;
+      }
+
       const freehand = freehandDraftRef.current;
       if (freehand) {
         freehandDraftRef.current = null;
@@ -1586,6 +1980,14 @@ export const CustomChartEngine = forwardRef<
         return;
       }
 
+      if (handleDragRef.current) {
+        handleDragRef.current = null;
+        chart.applyOptions({
+          handleScroll: { mouseWheel: true, pressedMouseMove: true },
+        });
+        return;
+      }
+
       if (!dragStateRef.current) return;
       dragStateRef.current = null;
       chart.applyOptions({
@@ -1593,12 +1995,38 @@ export const CustomChartEngine = forwardRef<
       });
     };
 
+    const onDblClick = (e: MouseEvent) => {
+      if (activeToolRef.current !== 'crosshair') return;
+      const mSeries = mainSeriesRef.current;
+      if (!mSeries) return;
+      const rect = container.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const hitId = hitTestDrawings(
+        drawingsRef.current,
+        px,
+        py,
+        chart,
+        mSeries
+      );
+      if (hitId) {
+        setSelectedDrawingId(hitId);
+        setEditingDrawingId(hitId);
+      }
+    };
+
     container.addEventListener('mousedown', onMouseDown);
+    container.addEventListener('dblclick', onDblClick);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
 
     const onRangeOrTimeSync = () => {
       syncLivePriceCoordRef.current();
+      const visRange = chart.timeScale().getVisibleLogicalRange();
+      const total = candlesRef.current.length;
+      if (visRange && total > 0) {
+        setIsScrolledBack(visRange.to < total - 5);
+      }
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeOrTimeSync);
 
@@ -1618,6 +2046,7 @@ export const CustomChartEngine = forwardRef<
 
     return () => {
       container.removeEventListener('mousedown', onMouseDown);
+      container.removeEventListener('dblclick', onDblClick);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
       resizeObserver.disconnect();
@@ -1716,12 +2145,69 @@ export const CustomChartEngine = forwardRef<
         lastValueVisible: !hideNativeLastValue,
         priceFormat,
       });
-    } else if (chartStyle === 'area') {
-      nextSeries = chart.addAreaSeries({
-        lineColor: '#2962ff',
-        topColor: 'rgba(41, 98, 255, 0.32)',
-        bottomColor: 'rgba(41, 98, 255, 0.02)',
+    } else if (chartStyle === 'line_markers') {
+      nextSeries = chart.addLineSeries({
+        color: '#2962ff',
         lineWidth: 2,
+        pointMarkersVisible: true,
+        pointMarkersRadius: 3,
+        priceLineVisible: true,
+        priceLineStyle: LineStyle.Dotted,
+        priceLineWidth: 1,
+        priceLineColor,
+        lastValueVisible: !hideNativeLastValue,
+        priceFormat,
+      });
+    } else if (chartStyle === 'stepline') {
+      nextSeries = chart.addLineSeries({
+        color: '#2962ff',
+        lineWidth: 2,
+        lineType: LineType.WithSteps,
+        priceLineVisible: true,
+        priceLineStyle: LineStyle.Dotted,
+        priceLineWidth: 1,
+        priceLineColor,
+        lastValueVisible: !hideNativeLastValue,
+        priceFormat,
+      });
+    } else if (chartStyle === 'area' || chartStyle === 'hlc_area') {
+      nextSeries = chart.addAreaSeries({
+        lineColor: chartStyle === 'hlc_area' ? '#089981' : '#2962ff',
+        topColor:
+          chartStyle === 'hlc_area'
+            ? 'rgba(8, 153, 129, 0.34)'
+            : 'rgba(41, 98, 255, 0.32)',
+        bottomColor:
+          chartStyle === 'hlc_area'
+            ? 'rgba(242, 54, 69, 0.08)'
+            : 'rgba(41, 98, 255, 0.02)',
+        lineWidth: 2,
+        priceLineVisible: true,
+        priceLineStyle: LineStyle.Dotted,
+        priceLineWidth: 1,
+        priceLineColor,
+        lastValueVisible: !hideNativeLastValue,
+        priceFormat,
+      });
+    } else if (chartStyle === 'baseline') {
+      nextSeries = chart.addBaselineSeries({
+        topLineColor: app.upColor === '#ffffff' ? '#089981' : app.upColor,
+        topFillColor1: 'rgba(8, 153, 129, 0.28)',
+        topFillColor2: 'rgba(8, 153, 129, 0.04)',
+        bottomLineColor: app.downColor,
+        bottomFillColor1: 'rgba(242, 54, 69, 0.04)',
+        bottomFillColor2: 'rgba(242, 54, 69, 0.28)',
+        lineWidth: 2,
+        priceLineVisible: true,
+        priceLineStyle: LineStyle.Dotted,
+        priceLineWidth: 1,
+        priceLineColor,
+        lastValueVisible: !hideNativeLastValue,
+        priceFormat,
+      });
+    } else if (chartStyle === 'columns') {
+      nextSeries = chart.addHistogramSeries({
+        color: app.upColor,
         priceLineVisible: true,
         priceLineStyle: LineStyle.Dotted,
         priceLineWidth: 1,
@@ -1896,6 +2382,8 @@ export const CustomChartEngine = forwardRef<
     };
     rsiChartRef.current?.applyOptions(subPaneOptions);
     macdChartRef.current?.applyOptions(subPaneOptions);
+    stochChartRef.current?.applyOptions(subPaneOptions);
+    atrChartRef.current?.applyOptions(subPaneOptions);
 
     const effectiveMode =
       compareSymbols.length > 0 ? 'percentage' : priceScaleMode;
@@ -1908,6 +2396,7 @@ export const CustomChartEngine = forwardRef<
     chart.priceScale('right').applyOptions({
       mode: modeMap[effectiveMode],
       autoScale,
+      invertScale,
     });
   }, [
     appearance,
@@ -1916,6 +2405,7 @@ export const CustomChartEngine = forwardRef<
     panel.timeframe,
     priceScaleMode,
     autoScale,
+    invertScale,
     compareSymbols.length,
     livePriceY,
     replayPhase,
@@ -2080,9 +2570,15 @@ export const CustomChartEngine = forwardRef<
   useEffect(() => {
     if (displayedCandles.length === 0) return;
 
+    const toPt = (p: { time: number; value: number }) => ({
+      time: p.time as UTCTimestamp,
+      value: p.value,
+    });
+    const customColors = indicatorParams.colors ?? {};
+
     if (volumeSeriesRef.current) {
       volumeSeriesRef.current.setData(
-        overlays.volume
+        overlays.volume && !hiddenOverlays.volume
           ? displayedCandles.map((c) => ({
               time: c.time as UTCTimestamp,
               value: c.volume ?? 0,
@@ -2095,61 +2591,136 @@ export const CustomChartEngine = forwardRef<
       );
     }
 
-    ema20SeriesRef.current?.setData(
-      overlays.ema20
-        ? computeEMA(displayedCandles, 20).map((p) => ({
-            time: p.time as UTCTimestamp,
-            value: p.value,
-          }))
-        : []
-    );
-
-    ema50SeriesRef.current?.setData(
-      overlays.ema50
-        ? computeEMA(displayedCandles, 50).map((p) => ({
-            time: p.time as UTCTimestamp,
-            value: p.value,
-          }))
-        : []
-    );
-
-    ema200SeriesRef.current?.setData(
-      overlays.ema200
-        ? computeEMA(displayedCandles, 200).map((p) => ({
-            time: p.time as UTCTimestamp,
-            value: p.value,
-          }))
-        : []
-    );
-
-    if (overlays.bollinger) {
-      const bb = computeBollingerBands(displayedCandles, 20, 2);
-      bbUpperRef.current?.setData(
-        bb.upper.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+    if (ema9SeriesRef.current) {
+      if (customColors.ema9) ema9SeriesRef.current.applyOptions({ color: customColors.ema9 });
+      ema9SeriesRef.current.setData(
+        overlays.ema9 && !hiddenOverlays.ema9
+          ? computeEMA(displayedCandles, indicatorParams.ema9Period).map(toPt)
+          : []
       );
-      bbMiddleRef.current?.setData(
-        bb.middle.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+    }
+
+    if (ema20SeriesRef.current) {
+      if (customColors.ema20) ema20SeriesRef.current.applyOptions({ color: customColors.ema20 });
+      ema20SeriesRef.current.setData(
+        overlays.ema20 && !hiddenOverlays.ema20
+          ? computeEMA(displayedCandles, indicatorParams.ema20Period).map(toPt)
+          : []
       );
-      bbLowerRef.current?.setData(
-        bb.lower.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+    }
+
+    if (ema50SeriesRef.current) {
+      if (customColors.ema50) ema50SeriesRef.current.applyOptions({ color: customColors.ema50 });
+      ema50SeriesRef.current.setData(
+        overlays.ema50 && !hiddenOverlays.ema50
+          ? computeEMA(displayedCandles, indicatorParams.ema50Period).map(toPt)
+          : []
       );
+    }
+
+    if (ema200SeriesRef.current) {
+      if (customColors.ema200) ema200SeriesRef.current.applyOptions({ color: customColors.ema200 });
+      ema200SeriesRef.current.setData(
+        overlays.ema200 && !hiddenOverlays.ema200
+          ? computeEMA(displayedCandles, indicatorParams.ema200Period).map(toPt)
+          : []
+      );
+    }
+
+    if (sma20SeriesRef.current) {
+      if (customColors.sma20) sma20SeriesRef.current.applyOptions({ color: customColors.sma20 });
+      sma20SeriesRef.current.setData(
+        overlays.sma20 && !hiddenOverlays.sma20
+          ? computeSMA(displayedCandles, indicatorParams.sma20Period).map(toPt)
+          : []
+      );
+    }
+
+    if (sma50SeriesRef.current) {
+      if (customColors.sma50) sma50SeriesRef.current.applyOptions({ color: customColors.sma50 });
+      sma50SeriesRef.current.setData(
+        overlays.sma50 && !hiddenOverlays.sma50
+          ? computeSMA(displayedCandles, indicatorParams.sma50Period).map(toPt)
+          : []
+      );
+    }
+
+    if (sma200SeriesRef.current) {
+      if (customColors.sma200) sma200SeriesRef.current.applyOptions({ color: customColors.sma200 });
+      sma200SeriesRef.current.setData(
+        overlays.sma200 && !hiddenOverlays.sma200
+          ? computeSMA(displayedCandles, indicatorParams.sma200Period).map(toPt)
+          : []
+      );
+    }
+
+    if (overlays.bollinger && !hiddenOverlays.bollinger) {
+      const bb = computeBollingerBands(
+        displayedCandles,
+        indicatorParams.bbPeriod,
+        indicatorParams.bbMult
+      );
+      bbUpperRef.current?.setData(bb.upper.map(toPt));
+      bbMiddleRef.current?.setData(bb.middle.map(toPt));
+      bbLowerRef.current?.setData(bb.lower.map(toPt));
     } else {
       bbUpperRef.current?.setData([]);
       bbMiddleRef.current?.setData([]);
       bbLowerRef.current?.setData([]);
     }
 
-    vwapSeriesRef.current?.setData(
-      overlays.vwap
-        ? computeVWAP(displayedCandles).map((p) => ({
-            time: p.time as UTCTimestamp,
-            value: p.value,
-          }))
+    if (overlays.donchian && !hiddenOverlays.donchian) {
+      const dc = computeDonchian(displayedCandles, indicatorParams.donchianPeriod);
+      donchianUpperRef.current?.setData(dc.upper.map(toPt));
+      donchianMiddleRef.current?.setData(dc.middle.map(toPt));
+      donchianLowerRef.current?.setData(dc.lower.map(toPt));
+    } else {
+      donchianUpperRef.current?.setData([]);
+      donchianMiddleRef.current?.setData([]);
+      donchianLowerRef.current?.setData([]);
+    }
+
+    if (overlays.keltner && !hiddenOverlays.keltner) {
+      const kc = computeKeltner(displayedCandles, indicatorParams.keltnerPeriod, 1.5);
+      keltnerUpperRef.current?.setData(kc.upper.map(toPt));
+      keltnerMiddleRef.current?.setData(kc.middle.map(toPt));
+      keltnerLowerRef.current?.setData(kc.lower.map(toPt));
+    } else {
+      keltnerUpperRef.current?.setData([]);
+      keltnerMiddleRef.current?.setData([]);
+      keltnerLowerRef.current?.setData([]);
+    }
+
+    if (overlays.ichimoku && !hiddenOverlays.ichimoku) {
+      const ich = computeIchimoku(displayedCandles);
+      ichimokuTenkanRef.current?.setData(ich.tenkan.map(toPt));
+      ichimokuKijunRef.current?.setData(ich.kijun.map(toPt));
+      ichimokuSenkouARef.current?.setData(ich.senkouA.map(toPt));
+      ichimokuSenkouBRef.current?.setData(ich.senkouB.map(toPt));
+    } else {
+      ichimokuTenkanRef.current?.setData([]);
+      ichimokuKijunRef.current?.setData([]);
+      ichimokuSenkouARef.current?.setData([]);
+      ichimokuSenkouBRef.current?.setData([]);
+    }
+
+    psarSeriesRef.current?.setData(
+      overlays.psar && !hiddenOverlays.psar
+        ? computeParabolicSAR(displayedCandles).map(toPt)
         : []
     );
 
+    if (vwapSeriesRef.current) {
+      if (customColors.vwap) vwapSeriesRef.current.applyOptions({ color: customColors.vwap });
+      vwapSeriesRef.current.setData(
+        overlays.vwap && !hiddenOverlays.vwap
+          ? computeVWAP(displayedCandles).map(toPt)
+          : []
+      );
+    }
+
     supertrendSeriesRef.current?.setData(
-      overlays.supertrend
+      overlays.supertrend && !hiddenOverlays.supertrend
         ? computeSupertrend(displayedCandles, 10, 3).map((p) => ({
             time: p.time as UTCTimestamp,
             value: p.value,
@@ -2157,7 +2728,7 @@ export const CustomChartEngine = forwardRef<
           }))
         : []
     );
-  }, [displayedCandles, overlays]);
+  }, [displayedCandles, overlays, indicatorParams, hiddenOverlays]);
 
   // 5. Sync RSI (14) sub-chart
   useEffect(() => {
@@ -2294,16 +2865,18 @@ export const CustomChartEngine = forwardRef<
     if (!overlays.rsi || !rsiSeriesRef.current || displayedCandles.length === 0)
       return;
     rsiSeriesRef.current.setData(
-      computeRSI(displayedCandles, 14).map((p) => ({
-        time: p.time as UTCTimestamp,
-        value: p.value,
-      }))
+      hiddenOverlays.rsi
+        ? []
+        : computeRSI(displayedCandles, indicatorParams.rsiPeriod).map((p) => ({
+            time: p.time as UTCTimestamp,
+            value: p.value,
+          }))
     );
     const range = chartRef.current?.timeScale().getVisibleLogicalRange();
     if (range) {
       rsiChartRef.current?.timeScale().setVisibleLogicalRange(range);
     }
-  }, [displayedCandles, overlays.rsi]);
+  }, [displayedCandles, overlays.rsi, hiddenOverlays.rsi, indicatorParams.rsiPeriod]);
 
   // 6. Sync MACD (12, 26, 9) sub-chart
   useEffect(() => {
@@ -2459,28 +3032,257 @@ export const CustomChartEngine = forwardRef<
     }
   }, [displayedCandles, overlays.macd]);
 
-  // 7. SMC / CRT / Session Overlays + Price Lines (CRT, PDH/PDL, Alerts, Paper Positions)
+  // 6b. Sync Stochastic (14, 3) sub-chart
+  useEffect(() => {
+    const container = stochContainerRef.current;
+    const mainChart = chartRef.current;
+    if (!overlays.stoch || !container || !mainChart) {
+      stochChartRef.current = null;
+      stochKRef.current = null;
+      stochDRef.current = null;
+      return;
+    }
+
+    const app = appearanceRef.current;
+    const isLight = isLightHexColor(app.backgroundColor);
+    const scaleBorder = isLight ? '#cbd5e1' : '#2a2e39';
+    const gridRgba = hexToRgba(app.gridColor, isLight ? 0.55 : 0.38);
+
+    const stochChart = createChart(container, {
+      layout: {
+        attributionLogo: false,
+        background:
+          app.bgType === 'gradient'
+            ? { type: ColorType.VerticalGradient, topColor: app.backgroundColor, bottomColor: app.bgGradientEnd }
+            : { type: ColorType.Solid, color: app.backgroundColor },
+        textColor: app.scaleTextColor,
+        fontSize: 10,
+      },
+      grid: {
+        vertLines: { color: gridRgba, style: LineStyle.Solid, visible: app.showGrid },
+        horzLines: { color: gridRgba, style: LineStyle.Solid, visible: app.showGrid },
+      },
+      rightPriceScale: { borderColor: scaleBorder, scaleMargins: { top: 0.12, bottom: 0.12 } },
+      timeScale: { borderColor: scaleBorder, visible: false, rightOffset: 10 },
+      crosshair: {
+        vertLine: { color: app.crosshairColor, style: LineStyle.Dashed },
+        horzLine: { color: app.crosshairColor, style: LineStyle.Dashed },
+      },
+    });
+
+    const kLine = stochChart.addLineSeries({
+      color: '#2962ff',
+      lineWidth: 2,
+      priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+    });
+    const dLine = stochChart.addLineSeries({
+      color: '#f59e0b',
+      lineWidth: 1,
+      priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+    });
+    kLine.createPriceLine({ price: 80, color: 'rgba(242, 54, 69, 0.5)', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: '80' });
+    kLine.createPriceLine({ price: 20, color: 'rgba(8, 153, 129, 0.5)', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: '20' });
+
+    stochChartRef.current = stochChart;
+    stochKRef.current = kLine;
+    stochDRef.current = dLine;
+
+    let syncing = false;
+    const syncMainToStoch = () => {
+      if (syncing) return;
+      const r = mainChart.timeScale().getVisibleLogicalRange();
+      if (!r) return;
+      syncing = true;
+      stochChart.timeScale().setVisibleLogicalRange(r);
+      syncing = false;
+    };
+    const syncStochToMain = () => {
+      if (syncing) return;
+      const r = stochChart.timeScale().getVisibleLogicalRange();
+      if (!r) return;
+      syncing = true;
+      mainChart.timeScale().setVisibleLogicalRange(r);
+      syncing = false;
+    };
+
+    mainChart.timeScale().subscribeVisibleLogicalRangeChange(syncMainToStoch);
+    stochChart.timeScale().subscribeVisibleLogicalRangeChange(syncStochToMain);
+
+    const resizeObs = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) {
+        stochChart.applyOptions({ width: Math.floor(width), height: Math.floor(height) });
+      }
+    });
+    resizeObs.observe(container);
+
+    return () => {
+      resizeObs.disconnect();
+      mainChart.timeScale().unsubscribeVisibleLogicalRangeChange(syncMainToStoch);
+      stochChart.timeScale().unsubscribeVisibleLogicalRangeChange(syncStochToMain);
+      stochChart.remove();
+      stochChartRef.current = null;
+      stochKRef.current = null;
+      stochDRef.current = null;
+    };
+  }, [overlays.stoch]);
+
+  useEffect(() => {
+    if (!overlays.stoch || !stochKRef.current || displayedCandles.length === 0) return;
+    if (hiddenOverlays.stoch) {
+      stochKRef.current.setData([]);
+      stochDRef.current?.setData([]);
+      return;
+    }
+    const { kLine, dLine } = computeStochastic(displayedCandles, indicatorParams.stochPeriod, 3);
+    stochKRef.current.setData(kLine.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
+    stochDRef.current?.setData(dLine.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
+    const r = chartRef.current?.timeScale().getVisibleLogicalRange();
+    if (r) stochChartRef.current?.timeScale().setVisibleLogicalRange(r);
+  }, [displayedCandles, overlays.stoch, hiddenOverlays.stoch, indicatorParams.stochPeriod]);
+
+  // 6c. Sync ATR (14) sub-chart
+  useEffect(() => {
+    const container = atrContainerRef.current;
+    const mainChart = chartRef.current;
+    if (!overlays.atr || !container || !mainChart) {
+      atrChartRef.current = null;
+      atrSeriesRef.current = null;
+      return;
+    }
+
+    const app = appearanceRef.current;
+    const isLight = isLightHexColor(app.backgroundColor);
+    const scaleBorder = isLight ? '#cbd5e1' : '#2a2e39';
+    const gridRgba = hexToRgba(app.gridColor, isLight ? 0.55 : 0.38);
+
+    const atrChart = createChart(container, {
+      layout: {
+        attributionLogo: false,
+        background:
+          app.bgType === 'gradient'
+            ? { type: ColorType.VerticalGradient, topColor: app.backgroundColor, bottomColor: app.bgGradientEnd }
+            : { type: ColorType.Solid, color: app.backgroundColor },
+        textColor: app.scaleTextColor,
+        fontSize: 10,
+      },
+      grid: {
+        vertLines: { color: gridRgba, style: LineStyle.Solid, visible: app.showGrid },
+        horzLines: { color: gridRgba, style: LineStyle.Solid, visible: app.showGrid },
+      },
+      rightPriceScale: { borderColor: scaleBorder, scaleMargins: { top: 0.14, bottom: 0.14 } },
+      timeScale: { borderColor: scaleBorder, visible: false, rightOffset: 10 },
+      crosshair: {
+        vertLine: { color: app.crosshairColor, style: LineStyle.Dashed },
+        horzLine: { color: app.crosshairColor, style: LineStyle.Dashed },
+      },
+    });
+
+    const atrSeries = atrChart.addLineSeries({
+      color: '#ef4444',
+      lineWidth: 2,
+      priceFormat: { type: 'price', precision: assetRef.current.decimals, minMove: assetRef.current.tickSize },
+    });
+
+    atrChartRef.current = atrChart;
+    atrSeriesRef.current = atrSeries;
+
+    let syncing = false;
+    const syncMainToAtr = () => {
+      if (syncing) return;
+      const r = mainChart.timeScale().getVisibleLogicalRange();
+      if (!r) return;
+      syncing = true;
+      atrChart.timeScale().setVisibleLogicalRange(r);
+      syncing = false;
+    };
+    const syncAtrToMain = () => {
+      if (syncing) return;
+      const r = atrChart.timeScale().getVisibleLogicalRange();
+      if (!r) return;
+      syncing = true;
+      mainChart.timeScale().setVisibleLogicalRange(r);
+      syncing = false;
+    };
+
+    mainChart.timeScale().subscribeVisibleLogicalRangeChange(syncMainToAtr);
+    atrChart.timeScale().subscribeVisibleLogicalRangeChange(syncAtrToMain);
+
+    const resizeObs = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) {
+        atrChart.applyOptions({ width: Math.floor(width), height: Math.floor(height) });
+      }
+    });
+    resizeObs.observe(container);
+
+    return () => {
+      resizeObs.disconnect();
+      mainChart.timeScale().unsubscribeVisibleLogicalRangeChange(syncMainToAtr);
+      atrChart.timeScale().unsubscribeVisibleLogicalRangeChange(syncAtrToMain);
+      atrChart.remove();
+      atrChartRef.current = null;
+      atrSeriesRef.current = null;
+    };
+  }, [overlays.atr]);
+
+  useEffect(() => {
+    if (!overlays.atr || !atrSeriesRef.current || displayedCandles.length === 0) return;
+    atrSeriesRef.current.setData(
+      hiddenOverlays.atr
+        ? []
+        : computeATR(displayedCandles, indicatorParams.atrPeriod).map((p) => ({
+            time: p.time as UTCTimestamp,
+            value: p.value,
+          }))
+    );
+    const r = chartRef.current?.timeScale().getVisibleLogicalRange();
+    if (r) atrChartRef.current?.timeScale().setVisibleLogicalRange(r);
+  }, [displayedCandles, overlays.atr, hiddenOverlays.atr, indicatorParams.atrPeriod]);
+
+  // 7. SMC / CRT / Session Overlays + Price Lines (CRT, PDH/PDL, Pivots, Alerts, Paper Positions & Orders)
   const sessionZones = useMemo(
     () =>
-      overlays.sessions
+      overlays.sessions && !hiddenOverlays.sessions
         ? computeSessionZones(displayedCandles, panel.timeframe)
         : [],
-    [displayedCandles, panel.timeframe, overlays.sessions]
+    [displayedCandles, panel.timeframe, overlays.sessions, hiddenOverlays.sessions]
   );
 
   const fvgZones = useMemo(
-    () => (overlays.fvg ? detectFVGAndIFVG(displayedCandles) : []),
-    [displayedCandles, overlays.fvg]
+    () =>
+      overlays.fvg && !hiddenOverlays.fvg
+        ? detectFVGAndIFVG(displayedCandles)
+        : [],
+    [displayedCandles, overlays.fvg, hiddenOverlays.fvg]
   );
 
   const crtRange: CRTRange | null = useMemo(
-    () => (overlays.crt ? computeCRTRange(displayedCandles, h4Candles) : null),
-    [displayedCandles, h4Candles, overlays.crt]
+    () =>
+      overlays.crt && !hiddenOverlays.crt
+        ? computeCRTRange(displayedCandles, h4Candles)
+        : null,
+    [displayedCandles, h4Candles, overlays.crt, hiddenOverlays.crt]
   );
 
   const pdhl = useMemo(
-    () => (overlays.pdhl ? computePreviousDayHighLow(displayedCandles) : null),
-    [displayedCandles, overlays.pdhl]
+    () =>
+      overlays.pdhl && !hiddenOverlays.pdhl
+        ? computePreviousDayHighLow(displayedCandles)
+        : null,
+    [displayedCandles, overlays.pdhl, hiddenOverlays.pdhl]
+  );
+
+  const pivots = useMemo(
+    () =>
+      overlays.pivots && !hiddenOverlays.pivots
+        ? computePivotPoints(displayedCandles)
+        : null,
+    [displayedCandles, overlays.pivots, hiddenOverlays.pivots]
   );
 
   useEffect(() => {
@@ -2575,6 +3377,28 @@ export const CustomChartEngine = forwardRef<
       );
     }
 
+    if (overlays.pivots && pivots) {
+      const pivotDefs: [string, number, string][] = [
+        ['P', pivots.p, '#94a3b8'],
+        ['R1', pivots.r1, '#f87171'],
+        ['R2', pivots.r2, '#ef4444'],
+        ['S1', pivots.s1, '#34d399'],
+        ['S2', pivots.s2, '#089981'],
+      ];
+      for (const [label, priceVal, col] of pivotDefs) {
+        nextLines.push(
+          series.createPriceLine({
+            price: priceVal,
+            color: col,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: label,
+          })
+        );
+      }
+    }
+
     const symbolAlerts = alerts.filter(
       (a) =>
         a.active &&
@@ -2594,7 +3418,7 @@ export const CustomChartEngine = forwardRef<
       );
     }
 
-    // Open Paper Positions for this symbol
+    // Open Paper Positions + SL/TP lines for this symbol
     const openForSymbol = paperPositions.filter(
       (p) => p.symbol.toUpperCase() === panel.symbol.toUpperCase()
     );
@@ -2619,16 +3443,60 @@ export const CustomChartEngine = forwardRef<
           }$${pnl.toFixed(1)})`,
         })
       );
+      if (pos.stopLoss) {
+        nextLines.push(
+          series.createPriceLine({
+            price: pos.stopLoss,
+            color: '#f23645',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: 'SL',
+          })
+        );
+      }
+      if (pos.takeProfit) {
+        nextLines.push(
+          series.createPriceLine({
+            price: pos.takeProfit,
+            color: '#089981',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: 'TP',
+          })
+        );
+      }
+    }
+
+    // Pending Limit / Stop Orders for this symbol
+    const pendingForSymbol = paperPendingOrders.filter(
+      (o) => o.symbol.toUpperCase() === panel.symbol.toUpperCase()
+    );
+    for (const ord of pendingForSymbol) {
+      nextLines.push(
+        series.createPriceLine({
+          price: ord.triggerPrice,
+          color: ord.side === 'buy' ? '#38bdf8' : '#fb923c',
+          lineWidth: 1,
+          lineStyle: LineStyle.LargeDashed,
+          axisLabelVisible: true,
+          title: `${ord.side === 'buy' ? 'BUY' : 'SELL'} ${ord.type.toUpperCase()} ${ord.qty}`,
+        })
+      );
     }
 
     priceLinesRef.current = nextLines;
   }, [
     crtRange,
     pdhl,
+    pivots,
     overlays.crt,
     overlays.pdhl,
+    overlays.pivots,
     alerts,
     paperPositions,
+    paperPendingOrders,
     panel.symbol,
     chartStyle,
     latestCandle?.close,
@@ -2643,6 +3511,54 @@ export const CustomChartEngine = forwardRef<
       : 0;
   const isUp = displayCandle ? displayCandle.close >= displayCandle.open : true;
 
+  const indicatorValuesMap = useMemo(() => {
+    const map: Partial<Record<keyof OverlaySettings, string>> = {};
+    if (displayedCandles.length === 0) return map;
+    const targetTime = displayCandle?.time ?? displayedCandles[displayedCandles.length - 1]?.time;
+    const pickAt = (pts: { time: number; value: number }[], dec = asset.decimals): string | undefined => {
+      if (pts.length === 0) return undefined;
+      const exact = targetTime ? pts.find((p) => p.time === targetTime) : undefined;
+      const val = exact ? exact.value : pts[pts.length - 1].value;
+      return Number.isFinite(val) ? val.toFixed(dec) : undefined;
+    };
+
+    if (overlays.ema9) map.ema9 = pickAt(computeEMA(displayedCandles, indicatorParams.ema9Period));
+    if (overlays.ema20) map.ema20 = pickAt(computeEMA(displayedCandles, indicatorParams.ema20Period));
+    if (overlays.ema50) map.ema50 = pickAt(computeEMA(displayedCandles, indicatorParams.ema50Period));
+    if (overlays.ema200) map.ema200 = pickAt(computeEMA(displayedCandles, indicatorParams.ema200Period));
+    if (overlays.sma20) map.sma20 = pickAt(computeSMA(displayedCandles, indicatorParams.sma20Period));
+    if (overlays.sma50) map.sma50 = pickAt(computeSMA(displayedCandles, indicatorParams.sma50Period));
+    if (overlays.sma200) map.sma200 = pickAt(computeSMA(displayedCandles, indicatorParams.sma200Period));
+    if (overlays.vwap) map.vwap = pickAt(computeVWAP(displayedCandles));
+    if (overlays.bollinger) {
+      const bb = computeBollingerBands(displayedCandles, indicatorParams.bbPeriod, indicatorParams.bbMult);
+      map.bollinger = pickAt(bb.middle);
+    }
+    if (overlays.donchian) {
+      const dc = computeDonchian(displayedCandles, indicatorParams.donchianPeriod);
+      map.donchian = pickAt(dc.middle);
+    }
+    if (overlays.keltner) {
+      const kc = computeKeltner(displayedCandles, indicatorParams.keltnerPeriod, 1.5);
+      map.keltner = pickAt(kc.middle);
+    }
+    if (overlays.supertrend) {
+      map.supertrend = pickAt(computeSupertrend(displayedCandles, 10, 3));
+    }
+    if (overlays.psar) {
+      map.psar = pickAt(computeParabolicSAR(displayedCandles));
+    }
+    if (overlays.ichimoku) {
+      const ich = computeIchimoku(displayedCandles);
+      map.ichimoku = pickAt(ich.tenkan);
+    }
+    if (overlays.rsi) map.rsi = pickAt(computeRSI(displayedCandles, indicatorParams.rsiPeriod), 2);
+    if (overlays.stoch) map.stoch = pickAt(computeStochastic(displayedCandles, indicatorParams.stochPeriod, 3).kLine, 2);
+    if (overlays.atr) map.atr = pickAt(computeATR(displayedCandles, indicatorParams.atrPeriod));
+    return map;
+  }, [displayedCandles, displayCandle?.time, overlays, indicatorParams, asset.decimals]);
+
+  const customCols = indicatorParams.colors ?? {};
   const activeLegendPills: {
     key: keyof OverlaySettings;
     label: string;
@@ -2653,15 +3569,26 @@ export const CustomChartEngine = forwardRef<
       { key: 'crt', label: 'CRT H4', color: '#38bdf8' },
       { key: 'fvg', label: 'FVG/IFVG', color: '#a855f7' },
       { key: 'pdhl', label: 'PDH/PDL', color: '#eab308' },
+      { key: 'pivots', label: 'Pivôs', color: '#94a3b8' },
       { key: 'volume', label: 'Vol', color: '#089981' },
-      { key: 'ema20', label: 'EMA 20', color: '#2962ff' },
-      { key: 'ema50', label: 'EMA 50', color: '#f59e0b' },
-      { key: 'ema200', label: 'EMA 200', color: '#e11d48' },
-      { key: 'bollinger', label: 'BB (20,2)', color: '#06b6d4' },
-      { key: 'vwap', label: 'VWAP', color: '#ec4899' },
+      { key: 'ema9', label: `EMA ${indicatorParams.ema9Period}`, color: customCols.ema9 ?? '#38bdf8' },
+      { key: 'ema20', label: `EMA ${indicatorParams.ema20Period}`, color: customCols.ema20 ?? '#2962ff' },
+      { key: 'ema50', label: `EMA ${indicatorParams.ema50Period}`, color: customCols.ema50 ?? '#f59e0b' },
+      { key: 'ema200', label: `EMA ${indicatorParams.ema200Period}`, color: customCols.ema200 ?? '#e11d48' },
+      { key: 'sma20', label: `SMA ${indicatorParams.sma20Period}`, color: customCols.sma20 ?? '#34d399' },
+      { key: 'sma50', label: `SMA ${indicatorParams.sma50Period}`, color: customCols.sma50 ?? '#fb923c' },
+      { key: 'sma200', label: `SMA ${indicatorParams.sma200Period}`, color: customCols.sma200 ?? '#f43f5e' },
+      { key: 'bollinger', label: `BB (${indicatorParams.bbPeriod},${indicatorParams.bbMult})`, color: '#06b6d4' },
+      { key: 'donchian', label: `DC (${indicatorParams.donchianPeriod})`, color: '#6366f1' },
+      { key: 'keltner', label: `KC (${indicatorParams.keltnerPeriod})`, color: '#8b5cf6' },
+      { key: 'ichimoku', label: 'Ichimoku', color: '#14b8a6' },
+      { key: 'psar', label: 'SAR', color: '#fbbf24' },
+      { key: 'vwap', label: 'VWAP', color: customCols.vwap ?? '#ec4899' },
       { key: 'supertrend', label: 'Supertrend', color: '#22c55e' },
-      { key: 'rsi', label: 'RSI (14)', color: '#a855f7' },
+      { key: 'rsi', label: `RSI (${indicatorParams.rsiPeriod})`, color: '#a855f7' },
       { key: 'macd', label: 'MACD', color: '#3b82f6' },
+      { key: 'stoch', label: `Stoch (${indicatorParams.stochPeriod})`, color: '#f59e0b' },
+      { key: 'atr', label: `ATR (${indicatorParams.atrPeriod})`, color: '#ef4444' },
     ] as { key: keyof OverlaySettings; label: string; color: string }[]
   ).filter((item) => overlays[item.key]);
 
@@ -2670,20 +3597,30 @@ export const CustomChartEngine = forwardRef<
     [drawings, selectedDrawingId]
   );
 
+  const editingDrawing = useMemo(
+    () => drawings.find((d) => d.id === editingDrawingId) ?? null,
+    [drawings, editingDrawingId]
+  );
+
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     onFocus();
     const container = chartContainerRef.current;
     const mSeries = mainSeriesRef.current;
-    if (!container || !mSeries) return;
+    const chart = chartRef.current;
+    if (!container || !mSeries || !chart) return;
     const rect = container.getBoundingClientRect();
+    const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
     const price =
       mSeries.coordinateToPrice(py) ?? latestCandle?.close ?? asset.basePrice;
+    const hitId = hitTestDrawings(drawingsRef.current, px, py, chart, mSeries);
+    if (hitId) setSelectedDrawingId(hitId);
     setContextMenu({
       x: e.clientX,
       y: e.clientY,
       price: Number(price.toFixed(asset.decimals)),
+      hitDrawingId: hitId,
     });
   };
 
@@ -2761,7 +3698,7 @@ export const CustomChartEngine = forwardRef<
       {/* Main Chart Surface */}
       <div
         onContextMenu={handleContextMenu}
-        className="relative flex-1 min-h-0 w-full"
+        className="group/chart relative flex-1 min-h-0 w-full"
       >
         <div ref={chartContainerRef} className="h-full w-full" />
 
@@ -2775,6 +3712,189 @@ export const CustomChartEngine = forwardRef<
         >
           {quoteUnit}
         </div>
+
+        {/* Right-Axis Crosshair "+" Quick-Action Button */}
+        {hoverAxisPoint && !showMultiPaneControls && replayPhase === 'off' && (
+          <div
+            style={{ top: Math.max(28, hoverAxisPoint.y) }}
+            className="absolute right-[68px] -translate-y-1/2 z-20"
+          >
+            <button
+              type="button"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => setAxisQuickOpen((v) => !v)}
+              title={`Ações rápidas em ${formatPrice(hoverAxisPoint.price, asset.decimals)}`}
+              className="w-5 h-5 rounded-full bg-[#1e222d] hover:bg-[#2962ff] border border-[#363a45] text-[#d1d4dc] hover:text-white flex items-center justify-center shadow transition-colors"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+            {axisQuickOpen && (
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
+                className="absolute right-6 top-0 w-52 bg-[#1e222d] border border-[#2a2e39] rounded-md shadow-2xl py-1 text-[11px] text-[#d1d4dc]"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCreateAlertAtPrice(panel.symbol, hoverAxisPoint.price);
+                    setAxisQuickOpen(false);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[#2a2e39]"
+                >
+                  Alerta em {formatPrice(hoverAxisPoint.price, asset.decimals)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAddDrawing({
+                      id: `hline-${Date.now()}`,
+                      kind: 'hline',
+                      price: hoverAxisPoint.price,
+                    });
+                    setAxisQuickOpen(false);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[#2a2e39]"
+                >
+                  Linha Horizontal @ {formatPrice(hoverAxisPoint.price, asset.decimals)}
+                </button>
+                {onPlacePendingOrder && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPlacePendingOrder(
+                          panel.symbol,
+                          'buy',
+                          'limit',
+                          orderQty,
+                          hoverAxisPoint.price
+                        );
+                        setAxisQuickOpen(false);
+                      }}
+                      className="w-full px-3 py-1.5 text-left hover:bg-[#2962ff]/20 text-[#93c5fd]"
+                    >
+                      Comprar Limite @ {formatPrice(hoverAxisPoint.price, asset.decimals)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPlacePendingOrder(
+                          panel.symbol,
+                          'sell',
+                          'limit',
+                          orderQty,
+                          hoverAxisPoint.price
+                        );
+                        setAxisQuickOpen(false);
+                      }}
+                      className="w-full px-3 py-1.5 text-left hover:bg-[#f23645]/20 text-[#fca5a5]"
+                    >
+                      Vender Limite @ {formatPrice(hoverAxisPoint.price, asset.decimals)}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Go-to-Realtime ">>" Button when scrolled left */}
+        {isScrolledBack && (
+          <button
+            type="button"
+            onClick={() => chartRef.current?.timeScale().scrollToRealTime()}
+            title="Ir para os candles em tempo real"
+            className="absolute bottom-9 right-[86px] z-20 w-7 h-7 rounded-full bg-[#1e222d]/95 hover:bg-[#2962ff] border border-[#363a45] text-[#d1d4dc] hover:text-white flex items-center justify-center shadow-lg transition-colors"
+          >
+            <ChevronsRight className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* Floating Bottom-Center Chart Hover Nav Controls */}
+        {replayPhase === 'off' && !showMultiPaneControls && (
+          <div className="opacity-0 group-hover/chart:opacity-100 transition-opacity absolute bottom-8 left-1/2 -translate-x-1/2 z-20 bg-[#1e222d]/90 border border-[#2a2e39] rounded-md shadow-xl px-1 py-0.5 flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                const c = chartRef.current;
+                const r = c?.timeScale().getVisibleLogicalRange();
+                if (!c || !r) return;
+                const span = r.to - r.from;
+                c.timeScale().setVisibleLogicalRange({
+                  from: r.from - span * 0.2,
+                  to: r.to,
+                });
+              }}
+              title="Diminuir Zoom"
+              className="p-1 rounded text-[#d1d4dc] hover:text-white hover:bg-[#2a2e39]"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const c = chartRef.current;
+                const r = c?.timeScale().getVisibleLogicalRange();
+                if (!c || !r) return;
+                const span = r.to - r.from;
+                if (span <= 8) return;
+                c.timeScale().setVisibleLogicalRange({
+                  from: r.from + span * 0.25,
+                  to: r.to,
+                });
+              }}
+              title="Aumentar Zoom"
+              className="p-1 rounded text-[#d1d4dc] hover:text-white hover:bg-[#2a2e39]"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const c = chartRef.current;
+                const r = c?.timeScale().getVisibleLogicalRange();
+                if (!c || !r) return;
+                const shift = (r.to - r.from) * 0.2;
+                c.timeScale().setVisibleLogicalRange({
+                  from: r.from - shift,
+                  to: r.to - shift,
+                });
+              }}
+              title="Mover à Esquerda"
+              className="p-1 rounded text-[#d1d4dc] hover:text-white hover:bg-[#2a2e39]"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const c = chartRef.current;
+                const r = c?.timeScale().getVisibleLogicalRange();
+                if (!c || !r) return;
+                const shift = (r.to - r.from) * 0.2;
+                c.timeScale().setVisibleLogicalRange({
+                  from: r.from + shift,
+                  to: r.to + shift,
+                });
+              }}
+              title="Mover à Direita"
+              className="p-1 rounded text-[#d1d4dc] hover:text-white hover:bg-[#2a2e39]"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
+                chartRef.current?.timeScale().fitContent();
+              }}
+              title="Resetar Gráfico (Alt+R)"
+              className="p-1 rounded text-[#d1d4dc] hover:text-white hover:bg-[#2a2e39]"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* TradingView-style Right-Axis Live Price + Countdown Badge */}
         {showAxisCountdownBadge && livePriceY !== null && (
@@ -2808,10 +3928,10 @@ export const CustomChartEngine = forwardRef<
           <Settings className="w-3.5 h-3.5" />
         </button>
 
-        {/* TradingView-style Transparent Top-Left Floating Legend + Buy/Sell Buttons */}
-        <div className="absolute top-2 left-3 right-16 md:right-[410px] pointer-events-none flex flex-col gap-1.5 z-10">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
-            <div className="flex items-center gap-1.5 pointer-events-auto">
+        {/* Supercharts Clean Top-Left Floating Legend + Buy/Sell Buttons */}
+        <div className="absolute top-1.5 left-3 right-[76px] pointer-events-none flex flex-col gap-1 z-10">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]">
+            <div className="flex items-center gap-1.5 pointer-events-auto min-w-0">
               {showMultiPaneControls ? (
                 <>
                   <select
@@ -2860,7 +3980,7 @@ export const CustomChartEngine = forwardRef<
                   </select>
                 </>
               ) : (
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <span
                     className="w-4 h-4 rounded-full text-[8px] font-extrabold flex items-center justify-center shrink-0"
                     style={{
@@ -2871,7 +3991,7 @@ export const CustomChartEngine = forwardRef<
                     {getSymbolAvatar(panel.symbol).code}
                   </span>
                   <span
-                    className={`text-[13px] font-bold ${
+                    className={`text-[13px] font-bold whitespace-nowrap truncate max-w-[430px] xl:max-w-[540px] ${
                       isLightCanvas
                         ? 'text-[#131722]'
                         : 'text-[#d1d4dc] drop-shadow'
@@ -2885,14 +4005,25 @@ export const CustomChartEngine = forwardRef<
 
               {!showMultiPaneControls && replayPhase === 'off' ? (
                 <span
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
-                    isLightCanvas
-                      ? 'bg-[#089981]/12 text-[#047857]'
-                      : 'bg-[#089981]/20 text-[#34d399]'
+                  title={
+                    feedStatus === 'demo'
+                      ? 'Dados simulados locais'
+                      : 'Cotação ao vivo de mercado'
+                  }
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0 whitespace-nowrap ${
+                    feedStatus === 'demo'
+                      ? 'bg-[#f59e0b]/20 text-[#fbbf24]'
+                      : isLightCanvas
+                        ? 'bg-[#089981]/12 text-[#047857]'
+                        : 'bg-[#089981]/20 text-[#34d399]'
                   }`}
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#089981] animate-pulse" />
-                  <span>Aberto</span>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                      feedStatus === 'demo' ? 'bg-[#f59e0b]' : 'bg-[#089981]'
+                    }`}
+                  />
+                  <span>{feedStatus === 'demo' ? 'Simulado' : 'Ao Vivo'}</span>
                 </span>
               ) : (
                 <span
@@ -3110,11 +4241,15 @@ export const CustomChartEngine = forwardRef<
                       ? displayCandle.volume >= 1000
                         ? `${(displayCandle.volume / 1000).toFixed(2)}K`
                         : `${displayCandle.volume}`
-                      : null;
+                      : indicatorValuesMap[pill.key] ?? null;
+                  const isHiddenInd = Boolean(hiddenOverlays[pill.key]);
+
                   return (
                     <div
                       key={pill.key}
-                      className={`group inline-flex items-center gap-1.5 text-[11px] ${
+                      className={`group relative inline-flex items-center gap-1.5 text-[11px] ${
+                        isHiddenInd ? 'opacity-45' : ''
+                      } ${
                         isLightCanvas
                           ? 'text-[#1e293b] hover:text-[#131722]'
                           : 'text-[#d1d4dc]/90 hover:text-white'
@@ -3129,6 +4264,30 @@ export const CustomChartEngine = forwardRef<
                           {volReadout}
                         </span>
                       )}
+                      {onToggleHideOverlay && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleHideOverlay(pill.key)}
+                          className="opacity-0 group-hover:opacity-100 text-[#787b86] hover:text-[#2962ff] transition-opacity"
+                          title={isHiddenInd ? `Exibir ${pill.label}` : `Ocultar ${pill.label}`}
+                        >
+                          {isHiddenInd ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        </button>
+                      )}
+                      {onUpdateIndicatorParams && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingIndicatorKey((cur) =>
+                              cur === pill.key ? null : pill.key
+                            )
+                          }
+                          className="opacity-0 group-hover:opacity-100 text-[#787b86] hover:text-[#2962ff] transition-opacity"
+                          title={`Configurar ${pill.label}`}
+                        >
+                          <Settings className="w-3 h-3" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onToggleOverlay(pill.key)}
@@ -3140,6 +4299,79 @@ export const CustomChartEngine = forwardRef<
                     </div>
                   );
                 })}
+
+                {editingIndicatorKey && onUpdateIndicatorParams && (() => {
+                  const periodFieldMap: Partial<Record<keyof OverlaySettings, keyof IndicatorParams>> = {
+                    ema9: 'ema9Period',
+                    ema20: 'ema20Period',
+                    ema50: 'ema50Period',
+                    ema200: 'ema200Period',
+                    sma20: 'sma20Period',
+                    sma50: 'sma50Period',
+                    sma200: 'sma200Period',
+                    bollinger: 'bbPeriod',
+                    donchian: 'donchianPeriod',
+                    keltner: 'keltnerPeriod',
+                    rsi: 'rsiPeriod',
+                    stoch: 'stochPeriod',
+                    atr: 'atrPeriod',
+                  };
+                  const pField = periodFieldMap[editingIndicatorKey];
+                  const curPeriod = pField ? (indicatorParams[pField] as number) : undefined;
+                  const curCol =
+                    indicatorParams.colors?.[editingIndicatorKey] ?? '#2962ff';
+
+                  return (
+                    <div
+                      onMouseDown={(e) => e.stopPropagation()}
+                      className="mt-1 bg-[#1e222d] border border-[#2a2e39] rounded-md shadow-xl p-2 flex items-center gap-2 text-[11px] text-[#d1d4dc]"
+                    >
+                      {pField && curPeriod !== undefined && (
+                        <label className="flex items-center gap-1.5">
+                          <span>Período:</span>
+                          <input
+                            type="number"
+                            min={2}
+                            max={500}
+                            value={curPeriod}
+                            onChange={(e) => {
+                              const val = Math.max(2, Math.min(500, Number(e.target.value) || 2));
+                              onUpdateIndicatorParams({
+                                ...indicatorParams,
+                                [pField]: val,
+                              });
+                            }}
+                            className="w-14 px-1.5 py-0.5 rounded bg-[#131722] border border-[#2a2e39] font-mono text-white"
+                          />
+                        </label>
+                      )}
+                      <label className="flex items-center gap-1">
+                        <span>Cor:</span>
+                        <input
+                          type="color"
+                          value={curCol}
+                          onChange={(e) =>
+                            onUpdateIndicatorParams({
+                              ...indicatorParams,
+                              colors: {
+                                ...(indicatorParams.colors ?? {}),
+                                [editingIndicatorKey]: e.target.value,
+                              },
+                            })
+                          }
+                          className="w-5 h-5 rounded bg-transparent border-0 cursor-pointer"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setEditingIndicatorKey(null)}
+                        className="px-2 py-0.5 rounded bg-[#2962ff] text-white font-semibold"
+                      >
+                        OK
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
             )}
         </div>
@@ -3261,12 +4493,58 @@ export const CustomChartEngine = forwardRef<
 
               <button
                 type="button"
+                onClick={() => setEditingDrawingId(selectedDrawing.id)}
+                title="Configurações do desenho (clique duplo no desenho)"
+                className="p-1 rounded text-[#787b86] hover:text-white hover:bg-[#2a2e39] border-l border-[#2a2e39] pl-2"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const copy = cloneDrawing(
+                    selectedDrawing,
+                    asset.pipSize * 5,
+                    asset.decimals
+                  );
+                  onAddDrawing(copy);
+                  setSelectedDrawingId(copy.id);
+                }}
+                title="Clonar desenho"
+                className="p-1 rounded text-[#787b86] hover:text-white hover:bg-[#2a2e39]"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateDrawing({
+                    ...selectedDrawing,
+                    locked: !selectedDrawing.locked,
+                  })
+                }
+                title={selectedDrawing.locked ? 'Desbloquear desenho' : 'Bloquear desenho'}
+                className={`p-1 rounded hover:bg-[#2a2e39] ${
+                  selectedDrawing.locked ? 'text-[#f59e0b]' : 'text-[#787b86] hover:text-white'
+                }`}
+              >
+                {selectedDrawing.locked ? (
+                  <Lock className="w-3.5 h-3.5" />
+                ) : (
+                  <Unlock className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   onRemoveDrawing(selectedDrawing.id);
                   setSelectedDrawingId(null);
                 }}
                 title="Excluir desenho selecionado (Del)"
-                className="p-1 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 border-l border-[#2a2e39] pl-2"
+                className="p-1 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -3443,6 +4721,11 @@ export const CustomChartEngine = forwardRef<
             symbolShortName={asset.shortName}
             drawingsVisible={drawingsVisible}
             hasDrawings={drawings.length > 0}
+            hitDrawing={
+              contextMenu.hitDrawingId
+                ? drawings.find((d) => d.id === contextMenu.hitDrawingId) ?? null
+                : null
+            }
             onAddAlertAtPrice={(price) =>
               onCreateAlertAtPrice(panel.symbol, price)
             }
@@ -3472,6 +4755,28 @@ export const CustomChartEngine = forwardRef<
                 side === 'buy' ? buyPrice : sellPrice
               )
             }
+            onPlacePendingOrder={
+              onPlacePendingOrder
+                ? (side, type, price) =>
+                    onPlacePendingOrder(panel.symbol, side, type, orderQty, price)
+                : undefined
+            }
+            onEditDrawing={(d) => setEditingDrawingId(d.id)}
+            onCloneDrawing={(d) => {
+              const copy = cloneDrawing(d, asset.pipSize * 5, asset.decimals);
+              onAddDrawing(copy);
+              setSelectedDrawingId(copy.id);
+            }}
+            onToggleLockDrawing={(d) =>
+              onUpdateDrawing({ ...d, locked: !d.locked })
+            }
+            onToggleHideDrawing={(d) =>
+              onUpdateDrawing({ ...d, hidden: !d.hidden })
+            }
+            onDeleteDrawing={(id) => {
+              onRemoveDrawing(id);
+              if (selectedDrawingId === id) setSelectedDrawingId(null);
+            }}
             onResetView={() => {
               chartRef.current?.priceScale('right').applyOptions({
                 autoScale: true,
@@ -3484,30 +4789,63 @@ export const CustomChartEngine = forwardRef<
             onClose={() => setContextMenu(null)}
           />
         )}
+
+        <DrawingSettingsModal
+          drawing={editingDrawing}
+          decimals={asset.decimals}
+          onUpdate={onUpdateDrawing}
+          onClose={() => setEditingDrawingId(null)}
+        />
       </div>
 
-      {/* Synchronized RSI (14) Sub-pane */}
+      {/* Synchronized RSI Sub-pane */}
       {overlays.rsi && (
         <div
           style={canvasSurfaceStyle}
-          className="h-[110px] shrink-0 border-t border-[#2a2e39] relative"
+          className="h-[105px] shrink-0 border-t border-[#2a2e39] relative"
         >
           <div ref={rsiContainerRef} className="h-full w-full" />
           <div className="absolute top-1 left-3 text-[10px] font-semibold text-[#c084fc] pointer-events-none">
-            RSI (14) · 70 / 30
+            RSI ({indicatorParams.rsiPeriod}) · 70 / 30
           </div>
         </div>
       )}
 
-      {/* Synchronized MACD (12, 26, 9) Sub-pane */}
+      {/* Synchronized MACD Sub-pane */}
       {overlays.macd && (
         <div
           style={canvasSurfaceStyle}
-          className="h-[115px] shrink-0 border-t border-[#2a2e39] relative"
+          className="h-[110px] shrink-0 border-t border-[#2a2e39] relative"
         >
           <div ref={macdContainerRef} className="h-full w-full" />
           <div className="absolute top-1 left-3 text-[10px] font-semibold text-[#93c5fd] pointer-events-none">
             MACD (12, 26, 9)
+          </div>
+        </div>
+      )}
+
+      {/* Synchronized Stochastic Sub-pane */}
+      {overlays.stoch && (
+        <div
+          style={canvasSurfaceStyle}
+          className="h-[105px] shrink-0 border-t border-[#2a2e39] relative"
+        >
+          <div ref={stochContainerRef} className="h-full w-full" />
+          <div className="absolute top-1 left-3 text-[10px] font-semibold text-[#fbbf24] pointer-events-none">
+            Estocástico ({indicatorParams.stochPeriod}, 3) · 80 / 20
+          </div>
+        </div>
+      )}
+
+      {/* Synchronized ATR Sub-pane */}
+      {overlays.atr && (
+        <div
+          style={canvasSurfaceStyle}
+          className="h-[100px] shrink-0 border-t border-[#2a2e39] relative"
+        >
+          <div ref={atrContainerRef} className="h-full w-full" />
+          <div className="absolute top-1 left-3 text-[10px] font-semibold text-[#f87171] pointer-events-none">
+            ATR ({indicatorParams.atrPeriod})
           </div>
         </div>
       )}

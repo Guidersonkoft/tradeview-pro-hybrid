@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe, Loader2, Search, Star, X } from 'lucide-react';
 import { ASSETS, normalizeToTwelveDataSymbol } from '../data/assets';
-import { searchTwelveDataSymbols } from '../services/twelveDataService';
+import { searchGlobalSymbols } from '../services/twelveDataService';
 import { AssetCategory, TwelveDataSearchResult } from '../types/market';
 
 interface SymbolSearchModalProps {
   isOpen: boolean;
   activeSymbol: string;
+  initialQuery?: string;
   apiKey: string;
   watchlistSymbols: string[];
   onClose: () => void;
@@ -26,6 +27,7 @@ const CATEGORIES: { id: 'all' | AssetCategory; label: string }[] = [
 export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
   isOpen,
   activeSymbol,
+  initialQuery = '',
   apiKey,
   watchlistSymbols,
   onClose,
@@ -42,12 +44,16 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setQuery('');
+      setQuery(initialQuery);
       setCategory('all');
       setRemoteResults([]);
-      window.setTimeout(() => inputRef.current?.focus(), 20);
+      window.setTimeout(() => {
+        inputRef.current?.focus();
+        const len = inputRef.current?.value.length ?? 0;
+        inputRef.current?.setSelectionRange(len, len);
+      }, 20);
     }
-  }, [isOpen]);
+  }, [isOpen, initialQuery]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -60,7 +66,7 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
 
   useEffect(() => {
     const q = query.trim();
-    if (!isOpen || q.length < 2) {
+    if (!isOpen || q.length < 1) {
       setRemoteResults([]);
       setSearchingRemote(false);
       return;
@@ -69,13 +75,12 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
     let cancelled = false;
     setSearchingRemote(true);
     const timer = window.setTimeout(async () => {
-      const normalizedQuery = normalizeToTwelveDataSymbol(q);
-      const list = await searchTwelveDataSymbols(normalizedQuery || q, apiKey);
+      const list = await searchGlobalSymbols(q, apiKey);
       if (!cancelled) {
         setRemoteResults(list);
         setSearchingRemote(false);
       }
-    }, 350);
+    }, 300);
 
     return () => {
       cancelled = true;
@@ -116,9 +121,11 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
       onClose();
     } else if (remoteResults.length > 0) {
       const first = remoteResults[0];
-      const fullSym = first.exchange
-        ? `${first.exchange.toUpperCase()}:${first.symbol.toUpperCase()}`
-        : first.symbol.toUpperCase();
+      const fullSym = first.yahooSymbol
+        ? first.yahooSymbol
+        : first.exchange
+          ? `${first.exchange.toUpperCase()}:${first.symbol.toUpperCase()}`
+          : first.symbol.toUpperCase();
       onSelectSymbol(fullSym);
       onClose();
     } else if (normalizedCustom) {
@@ -262,12 +269,14 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
             <div>
               <div className="px-4 py-1.5 bg-[#131722] text-[10px] font-bold uppercase tracking-wider text-[#787b86] flex items-center gap-1.5">
                 <Globe className="w-3 h-3 text-[#089981]" />
-                <span>Resultados Globais (Twelve Data)</span>
+                <span>Resultados Globais (Bolsa, B3, Forex &amp; Índices)</span>
               </div>
               {remoteResults.map((item, idx) => {
-                const fullSym = item.exchange
-                  ? `${item.exchange.toUpperCase()}:${item.symbol.toUpperCase()}`
-                  : item.symbol.toUpperCase();
+                const fullSym = item.yahooSymbol
+                  ? item.yahooSymbol
+                  : item.exchange
+                    ? `${item.exchange.toUpperCase()}:${item.symbol.toUpperCase()}`
+                    : item.symbol.toUpperCase();
                 const inWatchlist = watchlistSymbols.includes(fullSym);
                 return (
                   <div

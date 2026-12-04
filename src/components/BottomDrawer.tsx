@@ -11,6 +11,7 @@ import {
   AssetCategory,
   BottomTab,
   PaperClosedTrade,
+  PaperPendingOrder,
   PaperPosition,
   TickerSnapshot,
 } from '../types/market';
@@ -19,9 +20,11 @@ import { calculatePaperPnl } from '../utils/drawingGeometry';
 interface BottomDrawerProps {
   isOpen: boolean;
   activeTab: BottomTab;
+  activeSymbol?: string;
   hasApiKey: boolean;
   balance: number;
   positions: PaperPosition[];
+  pendingOrders?: PaperPendingOrder[];
   history: PaperClosedTrade[];
   tickers: Record<string, TickerSnapshot>;
   orderQty: number;
@@ -29,6 +32,24 @@ interface BottomDrawerProps {
   onSelectTab: (tab: BottomTab) => void;
   onToggleOpen: () => void;
   onSelectSymbol: (symbol: string) => void;
+  onPlaceMarketOrder?: (
+    symbol: string,
+    side: 'buy' | 'sell',
+    qty: number,
+    price: number,
+    stopLoss?: number,
+    takeProfit?: number
+  ) => void;
+  onPlacePendingOrder?: (
+    symbol: string,
+    side: 'buy' | 'sell',
+    type: 'limit' | 'stop',
+    qty: number,
+    triggerPrice: number,
+    stopLoss?: number,
+    takeProfit?: number
+  ) => void;
+  onCancelPendingOrder?: (id: string) => void;
   onClosePosition: (id: string) => void;
   onResetAccount: () => void;
   onOpenSettings: () => void;
@@ -54,9 +75,11 @@ function getTechnicalRating(changePercent: number): {
 export const BottomDrawer: React.FC<BottomDrawerProps> = ({
   isOpen,
   activeTab,
+  activeSymbol = 'OANDA:XAUUSD',
   hasApiKey,
   balance,
   positions,
+  pendingOrders = [],
   history,
   tickers,
   orderQty,
@@ -64,6 +87,9 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
   onSelectTab,
   onToggleOpen,
   onSelectSymbol,
+  onPlaceMarketOrder,
+  onPlacePendingOrder,
+  onCancelPendingOrder,
   onClosePosition,
   onResetAccount,
   onOpenSettings,
@@ -71,9 +97,13 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
   const [screenerFilter, setScreenerFilter] = useState<'all' | AssetCategory>(
     'all'
   );
-  const [tradingSubTab, setTradingSubTab] = useState<'positions' | 'history'>(
-    'positions'
-  );
+  const [tradingSubTab, setTradingSubTab] = useState<
+    'positions' | 'pending' | 'history'
+  >('positions');
+  const [orderType, setOrderType] = useState<'market' | 'limit' | 'stop'>('market');
+  const [limitPriceInput, setLimitPriceInput] = useState('');
+  const [slInput, setSlInput] = useState('');
+  const [tpInput, setTpInput] = useState('');
   const [notes, setNotes] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
     return window.localStorage.getItem(JOURNAL_STORAGE_KEY) ?? '';
@@ -237,7 +267,7 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
           {activeTab === 'trading' && (
             <div className="flex flex-col h-full">
               <div className="h-8 shrink-0 px-3 bg-[#1e222d]/60 border-b border-[#2a2e39] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setTradingSubTab('positions')}
@@ -248,6 +278,17 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
                     }`}
                   >
                     Posições ({positions.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTradingSubTab('pending')}
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                      tradingSubTab === 'pending'
+                        ? 'bg-[#2962ff]/20 text-[#93c5fd]'
+                        : 'text-[#787b86] hover:text-[#d1d4dc]'
+                    }`}
+                  >
+                    Ordens ({pendingOrders.length})
                   </button>
                   <button
                     type="button"
@@ -262,7 +303,7 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
                   </button>
 
                   <div className="hidden sm:flex items-center gap-1.5 pl-2 border-l border-[#2a2e39] text-[10px]">
-                    <span className="text-[#787b86]">Lote Padrão:</span>
+                    <span className="text-[#787b86]">Lote:</span>
                     <select
                       value={orderQty}
                       onChange={(e) =>
@@ -277,6 +318,80 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
                       ))}
                     </select>
                   </div>
+
+                  {/* Quick Order Ticket (Mercado / Limite / Stop + SL/TP) */}
+                  {(onPlaceMarketOrder || onPlacePendingOrder) && (() => {
+                    const symCfg = getAssetConfig(activeSymbol);
+                    const curSpot = tickers[activeSymbol]?.price ?? symCfg.basePrice;
+                    const submitTicket = (side: 'buy' | 'sell') => {
+                      const sl = slInput ? Number(slInput) : undefined;
+                      const tp = tpInput ? Number(tpInput) : undefined;
+                      const validSl = sl && Number.isFinite(sl) ? sl : undefined;
+                      const validTp = tp && Number.isFinite(tp) ? tp : undefined;
+                      if (orderType === 'market') {
+                        onPlaceMarketOrder?.(activeSymbol, side, orderQty, curSpot, validSl, validTp);
+                      } else {
+                        const trig = Number(limitPriceInput) || curSpot;
+                        onPlacePendingOrder?.(activeSymbol, side, orderType, orderQty, trig, validSl, validTp);
+                        setTradingSubTab('pending');
+                      }
+                    };
+                    return (
+                      <div className="hidden lg:flex items-center gap-1 pl-2 border-l border-[#2a2e39] text-[10px]">
+                        <select
+                          value={orderType}
+                          onChange={(e) =>
+                            setOrderType(e.target.value as 'market' | 'limit' | 'stop')
+                          }
+                          className="bg-[#131722] border border-[#2a2e39] rounded px-1.5 py-0.5 text-[#d1d4dc]"
+                        >
+                          <option value="market">Mercado</option>
+                          <option value="limit">Limite</option>
+                          <option value="stop">Stop</option>
+                        </select>
+                        {orderType !== 'market' && (
+                          <input
+                            type="number"
+                            step={symCfg.tickSize}
+                            placeholder={formatPrice(curSpot, symCfg.decimals)}
+                            value={limitPriceInput}
+                            onChange={(e) => setLimitPriceInput(e.target.value)}
+                            className="w-20 px-1.5 py-0.5 rounded bg-[#131722] border border-[#2a2e39] font-mono text-white"
+                          />
+                        )}
+                        <input
+                          type="number"
+                          step={symCfg.tickSize}
+                          placeholder="SL (opc)"
+                          value={slInput}
+                          onChange={(e) => setSlInput(e.target.value)}
+                          className="w-16 px-1.5 py-0.5 rounded bg-[#131722] border border-[#2a2e39] font-mono text-[#f87171]"
+                        />
+                        <input
+                          type="number"
+                          step={symCfg.tickSize}
+                          placeholder="TP (opc)"
+                          value={tpInput}
+                          onChange={(e) => setTpInput(e.target.value)}
+                          className="w-16 px-1.5 py-0.5 rounded bg-[#131722] border border-[#2a2e39] font-mono text-[#34d399]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => submitTicket('buy')}
+                          className="px-2 py-0.5 rounded bg-[#2962ff] hover:bg-[#1e53e5] text-white font-bold"
+                        >
+                          Comprar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => submitTicket('sell')}
+                          className="px-2 py-0.5 rounded bg-[#f23645] hover:bg-[#d92638] text-white font-bold"
+                        >
+                          Vender
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums">
@@ -316,7 +431,68 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
               </div>
 
               <div className="flex-1 overflow-y-auto">
-                {tradingSubTab === 'positions' ? (
+                {tradingSubTab === 'pending' ? (
+                  pendingOrders.length === 0 ? (
+                    <div className="h-full flex items-center justify-center text-[#787b86] px-4 text-center">
+                      Nenhuma ordem pendente. Use o ticket acima, o botão &quot;+&quot; na escala de preço ou o menu de contexto para criar ordens Limite / Stop.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left border-collapse">
+                      <thead className="sticky top-0 bg-[#1e222d] border-b border-[#2a2e39] text-[10px] uppercase text-[#787b86]">
+                        <tr>
+                          <th className="px-3 py-1.5">Símbolo</th>
+                          <th className="px-3 py-1.5">Tipo</th>
+                          <th className="px-3 py-1.5 text-right">Qtd</th>
+                          <th className="px-3 py-1.5 text-right">Preço Gatilho</th>
+                          <th className="px-3 py-1.5 text-right">SL / TP</th>
+                          <th className="px-3 py-1.5 text-right">Ação</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#2a2e39]/60 font-mono text-[11px] tabular-nums">
+                        {pendingOrders.map((ord) => {
+                          const asset = getAssetConfig(ord.symbol);
+                          return (
+                            <tr key={ord.id} className="hover:bg-[#1e222d]/60">
+                              <td className="px-3 py-1.5 font-bold text-[#d1d4dc]">
+                                {asset.shortName}
+                              </td>
+                              <td className="px-3 py-1.5">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                    ord.side === 'buy'
+                                      ? 'bg-[#2962ff]/20 text-[#93c5fd]'
+                                      : 'bg-[#f23645]/20 text-[#f87171]'
+                                  }`}
+                                >
+                                  {ord.side === 'buy' ? 'COMPRA' : 'VENDA'} {ord.type.toUpperCase()}
+                                </span>
+                              </td>
+                              <td className="px-3 py-1.5 text-right text-[#d1d4dc]">
+                                {ord.qty.toFixed(2)}
+                              </td>
+                              <td className="px-3 py-1.5 text-right text-[#38bdf8]">
+                                {formatPrice(ord.triggerPrice, asset.decimals)}
+                              </td>
+                              <td className="px-3 py-1.5 text-right text-[#787b86]">
+                                {ord.stopLoss ? formatPrice(ord.stopLoss, asset.decimals) : '—'} /{' '}
+                                {ord.takeProfit ? formatPrice(ord.takeProfit, asset.decimals) : '—'}
+                              </td>
+                              <td className="px-3 py-1.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => onCancelPendingOrder?.(ord.id)}
+                                  className="px-2 py-0.5 rounded bg-[#2a2e39] hover:bg-[#f23645] text-[#d1d4dc] hover:text-white text-[10px] font-sans font-semibold"
+                                >
+                                  Cancelar
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )
+                ) : tradingSubTab === 'positions' ? (
                   positions.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-[#787b86] px-4 text-center">
                       Nenhuma posição aberta. Clique em{' '}

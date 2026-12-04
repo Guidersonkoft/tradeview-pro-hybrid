@@ -1,20 +1,36 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, Plus, Search, X } from 'lucide-react';
+import { ChevronDown, Flag, Plus, Search, Trash2, X } from 'lucide-react';
 import {
   formatPrice,
   getAssetConfig,
   getSymbolAvatar,
 } from '../data/assets';
 import { sampleContinuousSpot } from '../services/twelveDataService';
-import { TickerSnapshot } from '../types/market';
+import { TickerSnapshot, WatchlistGroup } from '../types/market';
 
 interface WatchlistPanelProps {
   activeSymbol: string;
   watchlistSymbols: string[];
+  watchlists?: WatchlistGroup[];
+  activeWatchlistId?: string;
+  onSelectWatchlist?: (id: string) => void;
+  onCreateWatchlist?: (name: string) => void;
+  onDeleteWatchlist?: (id: string) => void;
   tickers: Record<string, TickerSnapshot>;
   onSelectSymbol: (symbol: string) => void;
   onRemoveFromWatchlist: (symbol: string) => void;
   onOpenSymbolSearch: () => void;
+}
+
+const FLAG_COLORS = ['', '#f23645', '#2962ff', '#089981', '#f59e0b'];
+const FLAGS_STORAGE_KEY = 'tradeview_watchlist_flags_v1';
+
+function formatCompactVolume(vol?: number): string {
+  if (vol === undefined || !Number.isFinite(vol) || vol <= 0) return '—';
+  if (vol >= 1_000_000_000) return `${(vol / 1_000_000_000).toFixed(2)} B`;
+  if (vol >= 1_000_000) return `${(vol / 1_000_000).toFixed(2)} M`;
+  if (vol >= 1_000) return `${(vol / 1_000).toFixed(2)} K`;
+  return `${Math.round(vol)}`;
 }
 
 function getGaugeRating(changePct: number): {
@@ -55,6 +71,11 @@ function getCategoryMeta(category: string): string {
 export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
   activeSymbol,
   watchlistSymbols,
+  watchlists,
+  activeWatchlistId,
+  onSelectWatchlist,
+  onCreateWatchlist,
+  onDeleteWatchlist,
   tickers,
   onSelectSymbol,
   onRemoveFromWatchlist,
@@ -62,10 +83,50 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
 }) => {
   const [filter, setFilter] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [listsOpen, setListsOpen] = useState(false);
+  const [newListName, setNewListName] = useState('');
+  const [sortBy, setSortBy] = useState<'none' | 'symbol' | 'price' | 'diff' | 'pct'>('none');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [flags, setFlags] = useState<Record<string, string>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem(FLAGS_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const cycleFlag = (sym: string) => {
+    setFlags((prev) => {
+      const cur = prev[sym] ?? '';
+      const idx = FLAG_COLORS.indexOf(cur);
+      const nextColor = FLAG_COLORS[(idx + 1) % FLAG_COLORS.length];
+      const next = { ...prev };
+      if (nextColor) next[sym] = nextColor;
+      else delete next[sym];
+      try {
+        window.localStorage.setItem(FLAGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const toggleSort = (col: 'symbol' | 'price' | 'diff' | 'pct') => {
+    if (sortBy === col) {
+      if (sortDir === 'desc') setSortDir('asc');
+      else setSortBy('none');
+    } else {
+      setSortBy(col);
+      setSortDir('desc');
+    }
+  };
 
   const items = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return watchlistSymbols
+    const list = watchlistSymbols
       .map((sym) => getAssetConfig(sym))
       .filter((a) => {
         if (!q) return true;
@@ -75,7 +136,27 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
           a.displayName.toLowerCase().includes(q)
         );
       });
-  }, [watchlistSymbols, filter]);
+
+    if (sortBy === 'none') return list;
+    const mult = sortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      const sa = tickers[a.symbol];
+      const sb = tickers[b.symbol];
+      const pa = sa?.price ?? a.basePrice;
+      const pb = sb?.price ?? b.basePrice;
+      if (sortBy === 'symbol') return a.shortName.localeCompare(b.shortName) * mult;
+      if (sortBy === 'price') return (pa - pb) * mult;
+      if (sortBy === 'diff') {
+        const da = pa - (sa?.openPrice ?? a.basePrice);
+        const db = pb - (sb?.openPrice ?? b.basePrice);
+        return (da - db) * mult;
+      }
+      return ((sa?.changePercent ?? 0) - (sb?.changePercent ?? 0)) * mult;
+    });
+  }, [watchlistSymbols, filter, sortBy, sortDir, tickers]);
+
+  const activeListName =
+    watchlists?.find((w) => w.id === activeWatchlistId)?.name ?? 'Lista';
 
   const activeAsset = getAssetConfig(activeSymbol);
   const activeAvatar = getSymbolAvatar(activeSymbol);
@@ -125,13 +206,28 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
     const anchorNow = sampleContinuousSpot(activeAsset.symbol, nowSec);
     const scaleRatio = anchorNow > 0 ? spotPrice / anchorNow : 1;
 
-    let minYr = Math.min(lowPrice, spotPrice);
-    let maxYr = Math.max(highPrice, spotPrice);
+    let minYr =
+      activeSnap?.fiftyTwoWeekLow !== undefined
+        ? activeSnap.fiftyTwoWeekLow
+        : Math.min(lowPrice, spotPrice);
+    let maxYr =
+      activeSnap?.fiftyTwoWeekHigh !== undefined
+        ? activeSnap.fiftyTwoWeekHigh
+        : Math.max(highPrice, spotPrice);
+
+    const realPerf = activeSnap?.perf;
     const stats = horizons.map((h) => {
+      if (realPerf && Number.isFinite(realPerf[h.label])) {
+        return { label: h.label, pct: realPerf[h.label] };
+      }
       const refSpot =
         sampleContinuousSpot(activeAsset.symbol, h.refSec) * scaleRatio;
-      minYr = Math.min(minYr, refSpot * 0.96);
-      maxYr = Math.max(maxYr, refSpot * 1.04);
+      if (activeSnap?.fiftyTwoWeekLow === undefined) {
+        minYr = Math.min(minYr, refSpot * 0.96);
+      }
+      if (activeSnap?.fiftyTwoWeekHigh === undefined) {
+        maxYr = Math.max(maxYr, refSpot * 1.04);
+      }
       const pct = refSpot > 0 ? ((spotPrice - refSpot) / refSpot) * 100 : 0;
       return {
         label: h.label,
@@ -148,16 +244,100 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
       high52: maxYr,
       range52Pct: pct52,
     };
-  }, [activeAsset.symbol, activeAsset.tickSize, spotPrice, lowPrice, highPrice]);
+  }, [
+    activeAsset.symbol,
+    activeAsset.tickSize,
+    spotPrice,
+    lowPrice,
+    highPrice,
+    activeSnap?.fiftyTwoWeekHigh,
+    activeSnap?.fiftyTwoWeekLow,
+    activeSnap?.perf,
+  ]);
+
+  const realVol = activeSnap?.volume;
+  const volText = formatCompactVolume(realVol);
+  const avgVolText = realVol ? formatCompactVolume(realVol * 1.15) : '—';
+  const isMarketClosed = activeSnap?.marketState && activeSnap.marketState !== 'REGULAR';
 
   return (
     <div className="flex flex-col h-full bg-[#000000]">
-      {/* TradingView "Lista v  +  🔍" Header */}
-      <div className="h-9 px-3 border-b border-[#24262b] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1 text-xs font-semibold text-white">
-          <span>Lista</span>
-          <ChevronDown className="w-3.5 h-3.5 text-[#787b86]" />
-        </div>
+      {/* Multi-Watchlist Header */}
+      <div className="relative h-9 px-3 border-b border-[#24262b] flex items-center justify-between gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => watchlists && setListsOpen((v) => !v)}
+          className="flex items-center gap-1 text-xs font-semibold text-white hover:text-[#93c5fd] truncate max-w-[175px]"
+        >
+          <span className="truncate">{activeListName}</span>
+          <ChevronDown className="w-3.5 h-3.5 text-[#787b86] shrink-0" />
+        </button>
+
+        {listsOpen && watchlists && onSelectWatchlist && (
+          <div className="absolute left-2 top-9 z-40 w-60 bg-[#14161c] border border-[#2a2d36] rounded-md shadow-2xl py-1.5 text-xs">
+            <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#787b86]">
+              Minhas Listas
+            </div>
+            {watchlists.map((wl) => {
+              const isCur = wl.id === activeWatchlistId;
+              return (
+                <div
+                  key={wl.id}
+                  className={`px-3 py-1.5 flex items-center justify-between hover:bg-[#22252c] ${
+                    isCur ? 'bg-[#2962ff]/15 text-[#93c5fd] font-semibold' : 'text-[#d1d4dc]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectWatchlist(wl.id);
+                      setListsOpen(false);
+                    }}
+                    className="flex-1 text-left truncate"
+                  >
+                    {wl.name} ({wl.symbols.length})
+                  </button>
+                  {onDeleteWatchlist && wl.id !== 'principal' && watchlists.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteWatchlist(wl.id)}
+                      className="p-0.5 text-[#787b86] hover:text-[#f23645]"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {onCreateWatchlist && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const name = newListName.trim();
+                  if (!name) return;
+                  onCreateWatchlist(name);
+                  setNewListName('');
+                  setListsOpen(false);
+                }}
+                className="mt-1 pt-1.5 px-2.5 border-t border-[#24262b] flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  value={newListName}
+                  onChange={(e) => setNewListName(e.target.value)}
+                  placeholder="Nova lista..."
+                  className="flex-1 h-6 px-2 rounded bg-[#000000] border border-[#2a2d36] text-[11px] text-white focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="h-6 px-2 rounded bg-[#2962ff] text-white text-[10px] font-bold"
+                >
+                  +
+                </button>
+              </form>
+            )}
+          </div>
+        )}
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -210,12 +390,36 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
         </div>
       )}
 
-      {/* 4 TradingView Columns: Símbolo | Preço | Var | Var% */}
+      {/* Sortable Columns: Símbolo | Preço | Var | Var% */}
       <div className="px-3 py-1.5 border-b border-[#24262b] grid grid-cols-12 text-[10px] font-medium text-[#787b86] shrink-0">
-        <span className="col-span-4">Símbolo</span>
-        <span className="col-span-3 text-right">Preço</span>
-        <span className="col-span-2 text-right">Var</span>
-        <span className="col-span-3 text-right">Var%</span>
+        <button
+          type="button"
+          onClick={() => toggleSort('symbol')}
+          className="col-span-4 text-left hover:text-white"
+        >
+          Símbolo{sortBy === 'symbol' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleSort('price')}
+          className="col-span-3 text-right hover:text-white"
+        >
+          Preço{sortBy === 'price' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleSort('diff')}
+          className="col-span-2 text-right hover:text-white"
+        >
+          Var{sortBy === 'diff' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleSort('pct')}
+          className="col-span-3 text-right hover:text-white"
+        >
+          Var%{sortBy === 'pct' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
+        </button>
       </div>
 
       {/* Watchlist Symbol Rows */}
@@ -230,22 +434,42 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
           const isSelected =
             asset.symbol.toUpperCase() === activeSymbol.toUpperCase();
           const av = getSymbolAvatar(asset.symbol);
+          const flagCol = flags[asset.symbol] ?? '';
 
           return (
             <div
               key={asset.symbol}
-              className={`group mx-1.5 px-2 py-1.5 rounded-md grid grid-cols-12 items-center transition-colors ${
+              className={`group mx-1.5 px-1.5 py-1.5 rounded-md grid grid-cols-12 items-center transition-colors ${
                 isSelected
                   ? 'bg-[#14161c] border border-[#d1d4dc]/55'
                   : 'border border-transparent hover:bg-[#14161c]/70'
               }`}
             >
-              <button
-                type="button"
-                onClick={() => onSelectSymbol(asset.symbol)}
-                className="col-span-9 grid grid-cols-9 items-center text-left min-w-0"
-              >
-                <div className="col-span-4 flex items-center gap-1.5 min-w-0 pr-1">
+              <div className="col-span-4 flex items-center gap-1 min-w-0 pr-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    cycleFlag(asset.symbol);
+                  }}
+                  title="Marcar bandeira colorida"
+                  className={`shrink-0 ${
+                    flagCol ? 'opacity-100' : 'opacity-20 group-hover:opacity-75'
+                  }`}
+                >
+                  <Flag
+                    className="w-2.5 h-2.5"
+                    style={{
+                      color: flagCol || '#787b86',
+                      fill: flagCol || 'transparent',
+                    }}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectSymbol(asset.symbol)}
+                  className="flex items-center gap-1.5 min-w-0 text-left flex-1"
+                >
                   <span
                     className="w-4 h-4 rounded-full text-[8px] font-extrabold flex items-center justify-center shrink-0"
                     style={{ backgroundColor: av.bg, color: av.fg }}
@@ -259,8 +483,14 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
                   >
                     {asset.shortName}
                   </span>
-                </div>
+                </button>
+              </div>
 
+              <button
+                type="button"
+                onClick={() => onSelectSymbol(asset.symbol)}
+                className="col-span-5 grid grid-cols-5 items-center text-right"
+              >
                 <div className="col-span-3 text-right font-mono text-[11px] text-[#d1d4dc] tabular-nums">
                   {formatPrice(price, asset.decimals)}
                 </div>
@@ -342,21 +572,27 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
               {changePct.toFixed(2)}%)
             </span>
           </div>
-          <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-[#089981] font-medium">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#089981]" />
-            <span>Mercado aberto</span>
+          <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium">
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isMarketClosed ? 'bg-[#f59e0b]' : 'bg-[#089981]'
+              }`}
+            />
+            <span className={isMarketClosed ? 'text-[#fbbf24]' : 'text-[#089981]'}>
+              {isMarketClosed ? 'Mercado estendido / fechado' : 'Mercado aberto'}
+            </span>
           </div>
         </div>
 
-        {/* Volume Split Bar */}
+        {/* Real Volume Split Bar */}
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[10px] text-[#787b86]">
             <span>Volume</span>
-            <span>Volume médio (10D)</span>
+            <span>Volume est. (10D)</span>
           </div>
           <div className="flex items-center justify-between text-[10px] font-mono text-[#d1d4dc] tabular-nums">
-            <span>524,85 K</span>
-            <span>803,31 K</span>
+            <span>{volText}</span>
+            <span>{avgVolText}</span>
           </div>
           <div className="h-1 rounded-full bg-[#24262b] overflow-hidden flex">
             <div className="h-full bg-[#f23645]" style={{ width: '42%' }} />

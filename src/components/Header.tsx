@@ -87,7 +87,12 @@ const CHART_STYLE_OPTIONS: {
   { id: 'bars', label: 'Barras (OHLC)', icon: BarChart2 },
   { id: 'heikin_ashi', label: 'Heikin Ashi', icon: CandlestickChart },
   { id: 'line', label: 'Linha', icon: TrendingUp },
+  { id: 'line_markers', label: 'Linha com Marcadores', icon: Activity },
+  { id: 'stepline', label: 'Linha em Degraus', icon: Activity },
   { id: 'area', label: 'Área', icon: Activity },
+  { id: 'hlc_area', label: 'Área HLC', icon: Activity },
+  { id: 'baseline', label: 'Linha de Base', icon: TrendingUp },
+  { id: 'columns', label: 'Colunas', icon: BarChart2 },
 ];
 
 const LAYOUT_OPTIONS: {
@@ -269,7 +274,7 @@ export const Header: React.FC<HeaderProps> = ({
                         : 'bg-[#131722] border-[#2a2e39] text-[#d1d4dc] hover:bg-[#2a2e39]'
                     }`}
                   >
-                    {preset.id === 'smc-clean' ? 'SMC Clean' : 'TV Dark'}
+                    {preset.id === 'smc-clean' ? 'SMC Clean' : 'Dark Clássico'}
                   </button>
                 ))}
               </div>
@@ -368,7 +373,7 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => onTimeframeSelect(tf)}
                 className={`h-7 px-1.5 rounded text-[12px] font-medium transition-colors ${
                   active
-                    ? 'text-white bg-[#26282e] font-semibold'
+                    ? 'text-[#38bdf8] bg-[#22252c] font-bold'
                     : 'text-[#d1d4dc] hover:bg-[#1e2026]'
                 }`}
               >
@@ -508,7 +513,7 @@ export const Header: React.FC<HeaderProps> = ({
           className="h-7 px-2 rounded hover:bg-[#2a2e39] flex items-center gap-1.5 text-xs font-medium text-[#d1d4dc] transition-colors"
         >
           <FunctionSquare className="w-4 h-4" />
-          <span className="hidden lg:inline">Indicadores</span>
+          <span className="hidden md:inline">Indicadores</span>
           {activeIndicatorsCount > 1 && (
             <span className="px-1 rounded-full bg-[#2962ff]/20 text-[#93c5fd] text-[10px] font-bold tabular-nums">
               {activeIndicatorsCount}
@@ -526,7 +531,7 @@ export const Header: React.FC<HeaderProps> = ({
           className="h-7 px-2 rounded hover:bg-[#2a2e39] flex items-center gap-1.5 text-xs font-medium text-[#d1d4dc] transition-colors"
         >
           <Bell className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">Alerta</span>
+          <span className="hidden lg:inline">Alerta</span>
           {activeAlertsCount > 0 && (
             <span className="px-1 rounded-full bg-[#f59e0b]/25 text-[#fbbf24] text-[10px] font-bold tabular-nums">
               {activeAlertsCount}
@@ -545,13 +550,13 @@ export const Header: React.FC<HeaderProps> = ({
           }`}
         >
           <Rewind className="w-3.5 h-3.5" />
-          <span className="hidden lg:inline">Replay</span>
+          <span className="hidden md:inline">Replay</span>
         </button>
 
-        <span className="hidden xl:block w-px h-5 bg-[#2a2e39] mx-0.5" />
+        <span className="hidden md:block w-px h-5 bg-[#2a2e39] mx-0.5" />
 
         {/* Undo / Redo */}
-        <div className="hidden xl:flex items-center gap-0.5">
+        <div className="hidden md:flex items-center gap-0.5">
           <button
             type="button"
             onClick={onUndo}

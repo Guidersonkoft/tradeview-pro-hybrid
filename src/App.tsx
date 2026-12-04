@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BellRing, ChevronDown, ChevronUp, GripVertical, X } from 'lucide-react';
 import {
+  ALL_TIMEFRAMES,
   ASSETS,
   DEFAULT_FAVORITE_TIMEFRAMES,
   DEFAULT_WATCHLIST_SYMBOLS,
+  PRESET_WATCHLISTS,
   formatPrice,
   getAssetConfig,
 } from './data/assets';
@@ -13,6 +15,7 @@ import { CompareModal } from './components/CompareModal';
 import {
   CustomChartEngine,
   CustomChartEngineHandle,
+  DEFAULT_INDICATOR_PARAMS,
 } from './components/CustomChartEngine';
 import { DrawingToolbar, TOOL_META_MAP } from './components/DrawingToolbar';
 import { Header } from './components/Header';
@@ -30,11 +33,13 @@ import {
   ChartDrawing,
   ChartStyle,
   DrawingTool,
+  IndicatorParams,
   LayoutMode,
   MultiChartSyncOptions,
   OverlaySettings,
   PanelConfig,
   PaperClosedTrade,
+  PaperPendingOrder,
   PaperPosition,
   PriceAlert,
   PriceScaleModeKey,
@@ -43,6 +48,7 @@ import {
   SidebarTab,
   TickerSnapshot,
   Timeframe,
+  WatchlistGroup,
 } from './types/market';
 import { playAlertChime } from './utils/alertAudio';
 import {
@@ -51,7 +57,8 @@ import {
 } from './utils/appearancePresets';
 import { calculatePaperPnl } from './utils/drawingGeometry';
 
-const WATCHLIST_STORAGE_KEY = 'tradeview_watchlist_symbols_v2';
+const WATCHLIST_GROUPS_STORAGE_KEY = 'tradeview_watchlist_groups_v1';
+const ACTIVE_WATCHLIST_STORAGE_KEY = 'tradeview_active_watchlist_v1';
 const ALERTS_STORAGE_KEY = 'tradeview_price_alerts';
 const TEMPLATE_STORAGE_KEY = 'tradeview_personal_workspace';
 const PAPER_STORAGE_KEY = 'tradeview_paper_account_v1';
@@ -59,6 +66,61 @@ const FAV_TF_STORAGE_KEY = 'tradeview_favorite_timeframes_v3';
 const FAV_TOOLS_STORAGE_KEY = 'tradeview_favorite_tools_v2';
 const APPEARANCE_STORAGE_KEY = 'tradeview_appearance_v2';
 const DRAWINGS_STORAGE_KEY = 'tradeview_drawings_v1';
+const INDICATOR_PARAMS_STORAGE_KEY = 'tradeview_indicator_params_v1';
+
+const DEFAULT_OVERLAYS: OverlaySettings = {
+  sessions: false,
+  crt: false,
+  fvg: false,
+  pdhl: false,
+  pivots: false,
+  volume: false,
+  ema9: false,
+  ema20: false,
+  ema50: false,
+  ema200: false,
+  sma20: false,
+  sma50: false,
+  sma200: false,
+  bollinger: false,
+  vwap: false,
+  supertrend: false,
+  ichimoku: false,
+  psar: false,
+  donchian: false,
+  keltner: false,
+  rsi: false,
+  macd: false,
+  stoch: false,
+  atr: false,
+};
+
+function resolveQuickIntervalInput(raw: string): Timeframe | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if ((ALL_TIMEFRAMES as string[]).includes(s)) return s as Timeframe;
+  const low = s.toLowerCase();
+  if ((ALL_TIMEFRAMES as string[]).includes(low)) return low as Timeframe;
+  const map: Record<string, Timeframe> = {
+    '1': '1m',
+    '3': '3m',
+    '5': '5m',
+    '15': '15m',
+    '30': '30m',
+    '45': '45m',
+    '60': '1h',
+    '120': '2h',
+    '180': '3h',
+    '240': '4h',
+    '1d': '1D',
+    d: '1D',
+    '1w': '1W',
+    w: '1W',
+    '1mo': '1M',
+  };
+  if (s === 'M' || low === 'm') return '1M';
+  return map[low] ?? null;
+}
 
 const DEFAULT_FAVORITE_TOOLS: DrawingTool[] = [
   'crosshair',
@@ -178,6 +240,9 @@ export function App() {
   const [apiKey, setApiKey] = useState<string>(() => getEffectiveApiKey());
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [symbolSearchOpen, setSymbolSearchOpen] = useState<boolean>(false);
+  const [symbolSearchInitialQuery, setSymbolSearchInitialQuery] = useState<string>('');
+  const [quickIntervalInput, setQuickIntervalInput] = useState<string | null>(null);
+  const [invertScale, setInvertScale] = useState<boolean>(false);
   const [compareOpen, setCompareOpen] = useState<boolean>(false);
   const [indicatorsOpen, setIndicatorsOpen] = useState<boolean>(false);
 
@@ -186,8 +251,18 @@ export function App() {
   const [bottomDrawerOpen, setBottomDrawerOpen] = useState<boolean>(false);
   const [bottomTab, setBottomTab] = useState<BottomTab>('trading');
 
-  const [watchlistSymbols, setWatchlistSymbols] = useState<string[]>(() =>
-    loadJsonStorage(WATCHLIST_STORAGE_KEY, DEFAULT_WATCHLIST_SYMBOLS)
+  const [watchlists, setWatchlists] = useState<WatchlistGroup[]>(() =>
+    loadJsonStorage<WatchlistGroup[]>(WATCHLIST_GROUPS_STORAGE_KEY, PRESET_WATCHLISTS)
+  );
+  const [activeWatchlistId, setActiveWatchlistId] = useState<string>(() =>
+    loadJsonStorage<string>(ACTIVE_WATCHLIST_STORAGE_KEY, PRESET_WATCHLISTS[0].id)
+  );
+  const watchlistSymbols = useMemo(
+    () =>
+      watchlists.find((w) => w.id === activeWatchlistId)?.symbols ??
+      watchlists[0]?.symbols ??
+      DEFAULT_WATCHLIST_SYMBOLS,
+    [watchlists, activeWatchlistId]
   );
   const [favoriteTimeframes, setFavoriteTimeframes] = useState<Timeframe[]>(
     () => loadJsonStorage(FAV_TF_STORAGE_KEY, DEFAULT_FAVORITE_TIMEFRAMES)
@@ -213,8 +288,9 @@ export function App() {
       loadJsonStorage<{
         balance: number;
         positions: PaperPosition[];
+        pendingOrders?: PaperPendingOrder[];
         history: PaperClosedTrade[];
-      }>(PAPER_STORAGE_KEY, { balance: 100000, positions: [], history: [] }),
+      }>(PAPER_STORAGE_KEY, { balance: 100000, positions: [], pendingOrders: [], history: [] }),
     []
   );
   const [paperBalance, setPaperBalance] = useState<number>(
@@ -223,27 +299,21 @@ export function App() {
   const [paperPositions, setPaperPositions] = useState<PaperPosition[]>(
     initialPaper.positions
   );
+  const [paperPendingOrders, setPaperPendingOrders] = useState<PaperPendingOrder[]>(
+    initialPaper.pendingOrders ?? []
+  );
   const [paperHistory, setPaperHistory] = useState<PaperClosedTrade[]>(
     initialPaper.history
   );
   const [orderQty, setOrderQty] = useState<number>(0.1);
 
-  // Clean TradingView Supercharts default matching SMC screenshot; Volume & SMC/CRT/Indicators 1-click toggleable
-  const [overlays, setOverlays] = useState<OverlaySettings>({
-    sessions: false,
-    crt: false,
-    fvg: false,
-    pdhl: false,
-    volume: false,
-    ema20: false,
-    ema50: false,
-    ema200: false,
-    bollinger: false,
-    vwap: false,
-    supertrend: false,
-    rsi: false,
-    macd: false,
-  });
+  const [overlays, setOverlays] = useState<OverlaySettings>(DEFAULT_OVERLAYS);
+  const [indicatorParams, setIndicatorParams] = useState<IndicatorParams>(() =>
+    loadJsonStorage<IndicatorParams>(INDICATOR_PARAMS_STORAGE_KEY, DEFAULT_INDICATOR_PARAMS)
+  );
+  const [hiddenOverlays, setHiddenOverlays] = useState<
+    Partial<Record<keyof OverlaySettings, boolean>>
+  >({});
 
   const [activeTool, setActiveTool] = useState<DrawingTool>('crosshair');
   const [magnetEnabled, setMagnetEnabled] = useState<boolean>(false);
@@ -270,13 +340,28 @@ export function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(
-        WATCHLIST_STORAGE_KEY,
-        JSON.stringify(watchlistSymbols)
+        WATCHLIST_GROUPS_STORAGE_KEY,
+        JSON.stringify(watchlists)
+      );
+      window.localStorage.setItem(
+        ACTIVE_WATCHLIST_STORAGE_KEY,
+        JSON.stringify(activeWatchlistId)
       );
     } catch {
       // ignore
     }
-  }, [watchlistSymbols]);
+  }, [watchlists, activeWatchlistId]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        INDICATOR_PARAMS_STORAGE_KEY,
+        JSON.stringify(indicatorParams)
+      );
+    } catch {
+      // ignore
+    }
+  }, [indicatorParams]);
 
   useEffect(() => {
     try {
@@ -337,23 +422,14 @@ export function App() {
         JSON.stringify({
           balance: paperBalance,
           positions: paperPositions,
+          pendingOrders: paperPendingOrders,
           history: paperHistory,
         })
       );
     } catch {
       // ignore
     }
-  }, [paperBalance, paperPositions, paperHistory]);
-
-  useEffect(() => {
-    const stop = marketDataService.startWatchlistDemoFeed(
-      watchlistSymbols,
-      (updates) => {
-        setTickers((prev) => ({ ...prev, ...updates }));
-      }
-    );
-    return stop;
-  }, [watchlistSymbols]);
+  }, [paperBalance, paperPositions, paperPendingOrders, paperHistory]);
 
   const visiblePanels = useMemo(() => {
     switch (layout) {
@@ -375,6 +451,17 @@ export function App() {
 
   const activePanel =
     visiblePanels.find((p) => p.id === activePanelId) ?? visiblePanels[0];
+
+  useEffect(() => {
+    const stop = marketDataService.startWatchlistDemoFeed(
+      watchlistSymbols,
+      (updates) => {
+        setTickers((prev) => ({ ...prev, ...updates }));
+      },
+      activePanel.symbol
+    );
+    return stop;
+  }, [watchlistSymbols, activePanel.symbol]);
 
   const handleLayoutChange = useCallback((nextLayout: LayoutMode) => {
     setLayout(nextLayout);
@@ -467,14 +554,47 @@ export function App() {
     setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
-  const handleToggleWatchlist = useCallback((symbol: string) => {
-    setWatchlistSymbols((prev) => {
-      if (prev.includes(symbol)) {
-        return prev.length > 1 ? prev.filter((s) => s !== symbol) : prev;
-      }
-      return [...prev, symbol];
-    });
+  const handleToggleHideOverlay = useCallback((key: keyof OverlaySettings) => {
+    setHiddenOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
+
+  const handleToggleWatchlist = useCallback(
+    (symbol: string) => {
+      setWatchlists((prev) =>
+        prev.map((wl) => {
+          if (wl.id !== activeWatchlistId) return wl;
+          if (wl.symbols.includes(symbol)) {
+            return wl.symbols.length > 1
+              ? { ...wl, symbols: wl.symbols.filter((s) => s !== symbol) }
+              : wl;
+          }
+          return { ...wl, symbols: [...wl.symbols, symbol] };
+        })
+      );
+    },
+    [activeWatchlistId]
+  );
+
+  const handleCreateWatchlist = useCallback((name: string) => {
+    const id = `wl-${Date.now()}`;
+    setWatchlists((prev) => [
+      ...prev,
+      { id, name, symbols: ['OANDA:XAUUSD', 'BINANCE:BTCUSD', 'FX:EURUSD'] },
+    ]);
+    setActiveWatchlistId(id);
+  }, []);
+
+  const handleDeleteWatchlist = useCallback(
+    (id: string) => {
+      setWatchlists((prev) => {
+        const filtered = prev.filter((w) => w.id !== id);
+        if (filtered.length === 0) return prev;
+        if (activeWatchlistId === id) setActiveWatchlistId(filtered[0].id);
+        return filtered;
+      });
+    },
+    [activeWatchlistId]
+  );
 
   const handleToggleCompareSymbol = useCallback((symbol: string) => {
     setCompareSymbols((prev) =>
@@ -528,13 +648,22 @@ export function App() {
   }, []);
 
   const handlePlacePaperOrder = useCallback(
-    (symbol: string, side: 'buy' | 'sell', qty: number, price: number) => {
+    (
+      symbol: string,
+      side: 'buy' | 'sell',
+      qty: number,
+      price: number,
+      stopLoss?: number,
+      takeProfit?: number
+    ) => {
       const nextPos: PaperPosition = {
         id: `pos-${Date.now()}`,
         symbol,
         side,
         qty,
         entryPrice: price,
+        stopLoss,
+        takeProfit,
         openedAt: Date.now(),
       };
       setPaperPositions((prev) => [nextPos, ...prev]);
@@ -543,6 +672,38 @@ export function App() {
     },
     []
   );
+
+  const handlePlacePendingOrder = useCallback(
+    (
+      symbol: string,
+      side: 'buy' | 'sell',
+      type: 'limit' | 'stop',
+      qty: number,
+      triggerPrice: number,
+      stopLoss?: number,
+      takeProfit?: number
+    ) => {
+      const nextOrd: PaperPendingOrder = {
+        id: `ord-${Date.now()}`,
+        symbol,
+        side,
+        type,
+        qty,
+        triggerPrice,
+        stopLoss,
+        takeProfit,
+        createdAt: Date.now(),
+      };
+      setPaperPendingOrders((prev) => [nextOrd, ...prev]);
+      setBottomTab('trading');
+      setBottomDrawerOpen(true);
+    },
+    []
+  );
+
+  const handleCancelPendingOrder = useCallback((id: string) => {
+    setPaperPendingOrders((prev) => prev.filter((o) => o.id !== id));
+  }, []);
 
   const handleClosePaperPosition = useCallback(
     (positionId: string) => {
@@ -580,6 +741,7 @@ export function App() {
   const handleResetPaperAccount = useCallback(() => {
     setPaperBalance(100000);
     setPaperPositions([]);
+    setPaperPendingOrders([]);
     setPaperHistory([]);
   }, []);
 
@@ -777,9 +939,11 @@ export function App() {
 
       if (e.key === '/') {
         e.preventDefault();
+        setSymbolSearchInitialQuery('');
         setSymbolSearchOpen(true);
       } else if (e.key === 'Escape') {
         setActiveTool('crosshair');
+        setQuickIntervalInput(null);
       } else if (e.altKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         setActiveTool('trendline');
@@ -801,6 +965,15 @@ export function App() {
       } else if (e.altKey && e.key.toLowerCase() === 'r') {
         e.preventDefault();
         panelRefs.current[activePanel.id]?.resetView();
+      } else if (e.altKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        setInvertScale((v) => !v);
+      } else if (e.altKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        setPriceScaleMode((m) => (m === 'logarithmic' ? 'normal' : 'logarithmic'));
+      } else if (e.altKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setPriceScaleMode((m) => (m === 'percentage' ? 'normal' : 'percentage'));
       } else if (e.altKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         const price =
@@ -815,6 +988,24 @@ export function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         handleRedoDrawing();
+      } else if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !symbolSearchOpen &&
+        !indicatorsOpen &&
+        !settingsOpen &&
+        !compareOpen &&
+        quickIntervalInput === null
+      ) {
+        if (/^[0-9]$/.test(e.key)) {
+          e.preventDefault();
+          setQuickIntervalInput(e.key);
+        } else if (/^[a-zA-Z]$/.test(e.key)) {
+          e.preventDefault();
+          setSymbolSearchInitialQuery(e.key.toUpperCase());
+          setSymbolSearchOpen(true);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -826,6 +1017,11 @@ export function App() {
     handleCreateAlertAtPrice,
     handleUndoDrawing,
     handleRedoDrawing,
+    symbolSearchOpen,
+    indicatorsOpen,
+    settingsOpen,
+    compareOpen,
+    quickIntervalInput,
   ]);
 
   const handlePriceUpdate = useCallback(
@@ -852,6 +1048,85 @@ export function App() {
             changePercent,
           },
         };
+      });
+
+      // Trigger pending Limit / Stop orders when price crosses trigger
+      setPaperPendingOrders((prevPending) => {
+        const remaining: PaperPendingOrder[] = [];
+        const triggeredOrders: PaperPendingOrder[] = [];
+        for (const ord of prevPending) {
+          if (ord.symbol.toUpperCase() !== symbol.toUpperCase()) {
+            remaining.push(ord);
+            continue;
+          }
+          const hit =
+            (ord.side === 'buy' && ord.type === 'limit' && price <= ord.triggerPrice) ||
+            (ord.side === 'buy' && ord.type === 'stop' && price >= ord.triggerPrice) ||
+            (ord.side === 'sell' && ord.type === 'limit' && price >= ord.triggerPrice) ||
+            (ord.side === 'sell' && ord.type === 'stop' && price <= ord.triggerPrice);
+          if (hit) triggeredOrders.push(ord);
+          else remaining.push(ord);
+        }
+        if (triggeredOrders.length > 0) {
+          setPaperPositions((prevPos) => [
+            ...triggeredOrders.map((ord) => ({
+              id: `pos-${ord.id}`,
+              symbol: ord.symbol,
+              side: ord.side,
+              qty: ord.qty,
+              entryPrice: ord.triggerPrice,
+              stopLoss: ord.stopLoss,
+              takeProfit: ord.takeProfit,
+              openedAt: Date.now(),
+            })),
+            ...prevPos,
+          ]);
+        }
+        return triggeredOrders.length > 0 ? remaining : prevPending;
+      });
+
+      // Trigger SL/TP auto-close on open positions
+      setPaperPositions((prevPos) => {
+        const remaining: PaperPosition[] = [];
+        const closedTrades: PaperClosedTrade[] = [];
+        let pnlDelta = 0;
+        for (const pos of prevPos) {
+          if (pos.symbol.toUpperCase() !== symbol.toUpperCase()) {
+            remaining.push(pos);
+            continue;
+          }
+          const hitSl =
+            pos.stopLoss !== undefined &&
+            ((pos.side === 'buy' && price <= pos.stopLoss) ||
+              (pos.side === 'sell' && price >= pos.stopLoss));
+          const hitTp =
+            pos.takeProfit !== undefined &&
+            ((pos.side === 'buy' && price >= pos.takeProfit) ||
+              (pos.side === 'sell' && price <= pos.takeProfit));
+          if (hitSl || hitTp) {
+            const exitPrice = hitSl ? (pos.stopLoss as number) : (pos.takeProfit as number);
+            const pnl = calculatePaperPnl(pos.symbol, pos.side, pos.qty, pos.entryPrice, exitPrice);
+            pnlDelta += pnl;
+            closedTrades.push({
+              id: `hist-${pos.id}`,
+              symbol: pos.symbol,
+              side: pos.side,
+              qty: pos.qty,
+              entryPrice: pos.entryPrice,
+              exitPrice,
+              pnl,
+              openedAt: pos.openedAt,
+              closedAt: Date.now(),
+            });
+          } else {
+            remaining.push(pos);
+          }
+        }
+        if (closedTrades.length > 0) {
+          setPaperBalance((b) => Number((b + pnlDelta).toFixed(2)));
+          setPaperHistory((h) => [...closedTrades, ...h]);
+        }
+        return closedTrades.length > 0 ? remaining : prevPos;
       });
 
       setAlerts((prev) => {
@@ -943,7 +1218,10 @@ export function App() {
         activeAlertsCount={activeAlertsCount}
         isReplayActive={isReplayActive}
         hasSavedTemplate={hasSavedTemplate}
-        onOpenSymbolSearch={() => setSymbolSearchOpen(true)}
+        onOpenSymbolSearch={() => {
+          setSymbolSearchInitialQuery('');
+          setSymbolSearchOpen(true);
+        }}
         onOpenCompare={() => setCompareOpen(true)}
         onTimeframeSelect={handleGlobalTimeframeSelect}
         onToggleFavoriteTimeframe={handleToggleFavoriteTimeframe}
@@ -1024,6 +1302,7 @@ export function App() {
                       chartStyle={chartStyle}
                       priceScaleMode={priceScaleMode}
                       autoScale={autoScale}
+                      invertScale={invertScale}
                       appearance={appearance}
                       activeTool={isFocused ? activeTool : 'crosshair'}
                       magnetEnabled={magnetEnabled}
@@ -1031,10 +1310,13 @@ export function App() {
                       drawingsLocked={drawingsLocked}
                       drawingsVisible={drawingsVisible}
                       overlays={overlays}
+                      indicatorParams={indicatorParams}
+                      hiddenOverlays={hiddenOverlays}
                       drawings={drawingsByPanel[panel.id] ?? []}
                       alerts={alerts}
                       compareSymbols={compareSymbols}
                       paperPositions={paperPositions}
+                      paperPendingOrders={paperPendingOrders}
                       orderQty={orderQty}
                       onFocus={() => setActivePanelId(panel.id)}
                       onSymbolChange={(sym) =>
@@ -1056,9 +1338,13 @@ export function App() {
                       }
                       onSelectTool={setActiveTool}
                       onToggleOverlay={handleToggleOverlay}
+                      onToggleHideOverlay={handleToggleHideOverlay}
+                      onUpdateIndicatorParams={setIndicatorParams}
                       onRemoveCompareSymbol={handleToggleCompareSymbol}
                       onCreateAlertAtPrice={handleCreateAlertAtPrice}
                       onPlacePaperOrder={handlePlacePaperOrder}
+                      onPlacePendingOrder={handlePlacePendingOrder}
+                      onCancelPendingOrder={handleCancelPendingOrder}
                       onOpenSettings={() => setSettingsOpen(true)}
                       onCrosshairTimeChange={handleCrosshairTimeChange}
                       onReplayStateChange={setIsReplayActive}
@@ -1071,13 +1357,13 @@ export function App() {
             </div>
           </main>
 
-          {/* TradingView Draggable Floating Favorites Drawing Bar */}
+          {/* Draggable Floating Favorites Drawing Bar (below top-left legend) */}
           {favoriteTools.length > 0 && (
             <div
               style={{
                 transform: `translate(${floatingBarOffset.x}px, ${floatingBarOffset.y}px)`,
               }}
-              className="hidden md:flex absolute top-2 right-[82px] z-20 max-w-[calc(100%-96px)] bg-[#14161c]/95 border border-[#2a2d36] rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.55)] px-1.5 py-1 items-center gap-0.5 backdrop-blur-sm"
+              className="hidden md:flex absolute top-[42px] right-[82px] z-20 max-w-[calc(100%-96px)] bg-[#14161c]/95 border border-[#2a2d36] rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.55)] px-1.5 py-1 items-center gap-0.5 backdrop-blur-sm"
             >
               <button
                 type="button"
@@ -1177,9 +1463,11 @@ export function App() {
           <BottomDrawer
             isOpen={bottomDrawerOpen}
             activeTab={bottomTab}
+            activeSymbol={activePanel.symbol}
             hasApiKey={Boolean(apiKey)}
             balance={paperBalance}
             positions={paperPositions}
+            pendingOrders={paperPendingOrders}
             history={paperHistory}
             tickers={tickers}
             orderQty={orderQty}
@@ -1187,6 +1475,9 @@ export function App() {
             onSelectTab={setBottomTab}
             onToggleOpen={() => setBottomDrawerOpen((v) => !v)}
             onSelectSymbol={handleGlobalSymbolSelect}
+            onPlaceMarketOrder={handlePlacePaperOrder}
+            onPlacePendingOrder={handlePlacePendingOrder}
+            onCancelPendingOrder={handleCancelPendingOrder}
             onClosePosition={handleClosePaperPosition}
             onResetAccount={handleResetPaperAccount}
             onOpenSettings={() => setSettingsOpen(true)}
@@ -1198,6 +1489,11 @@ export function App() {
           activeTab={sidebarTab}
           activeSymbol={activePanel.symbol}
           watchlistSymbols={watchlistSymbols}
+          watchlists={watchlists}
+          activeWatchlistId={activeWatchlistId}
+          onSelectWatchlist={setActiveWatchlistId}
+          onCreateWatchlist={handleCreateWatchlist}
+          onDeleteWatchlist={handleDeleteWatchlist}
           tickers={tickers}
           overlays={overlays}
           drawings={activeDrawings}
@@ -1207,8 +1503,12 @@ export function App() {
           onToggleOpen={() => setSidebarOpen((v) => !v)}
           onSelectSymbol={handleGlobalSymbolSelect}
           onRemoveFromWatchlist={handleToggleWatchlist}
-          onOpenSymbolSearch={() => setSymbolSearchOpen(true)}
+          onOpenSymbolSearch={() => {
+            setSymbolSearchInitialQuery('');
+            setSymbolSearchOpen(true);
+          }}
           onToggleOverlay={handleToggleOverlay}
+          onUpdateDrawing={(d) => handleUpdateDrawing(activePanel.id, d)}
           onRemoveDrawing={(id) => handleRemoveDrawing(activePanel.id, id)}
           onClearDrawings={() => handleClearDrawingsForPanel(activePanel.id)}
           onCreateAlert={handleCreateAlert}
@@ -1221,12 +1521,62 @@ export function App() {
       <SymbolSearchModal
         isOpen={symbolSearchOpen}
         activeSymbol={activePanel.symbol}
+        initialQuery={symbolSearchInitialQuery}
         apiKey={apiKey}
         watchlistSymbols={watchlistSymbols}
-        onClose={() => setSymbolSearchOpen(false)}
+        onClose={() => {
+          setSymbolSearchOpen(false);
+          setSymbolSearchInitialQuery('');
+        }}
         onSelectSymbol={handleGlobalSymbolSelect}
         onToggleWatchlist={handleToggleWatchlist}
       />
+
+      {/* Quick Interval Modal (triggered by typing digits 0-9) */}
+      {quickIntervalInput !== null && (
+        <div
+          onMouseDown={() => setQuickIntervalInput(null)}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <form
+            onMouseDown={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const resolved = resolveQuickIntervalInput(quickIntervalInput);
+              if (resolved) {
+                handleGlobalTimeframeSelect(resolved);
+              }
+              setQuickIntervalInput(null);
+            }}
+            className="w-72 bg-[#1e222d] border border-[#2a2e39] rounded-lg shadow-2xl p-4 space-y-2 text-center"
+          >
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#787b86]">
+              Alterar Intervalo
+            </div>
+            <input
+              type="text"
+              value={quickIntervalInput}
+              onChange={(e) => setQuickIntervalInput(e.target.value)}
+              autoFocus
+              placeholder="Ex: 5s, 1, 5, 15, 60, 240, D..."
+              className="w-full h-10 px-3 rounded bg-[#131722] border border-[#2962ff] text-center font-mono text-lg font-bold text-white focus:outline-none"
+            />
+            <div className="text-[11px] text-[#94a3b8]">
+              {resolveQuickIntervalInput(quickIntervalInput) ? (
+                <span>
+                  Intervalo:{' '}
+                  <strong className="text-[#38bdf8]">
+                    {resolveQuickIntervalInput(quickIntervalInput)}
+                  </strong>{' '}
+                  (Enter)
+                </span>
+              ) : (
+                <span>Digite 5s, 1, 5, 15, 60, 240, D, W, M</span>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
 
       <CompareModal
         isOpen={compareOpen}

@@ -302,6 +302,241 @@ export function computeSupertrend(
   return points;
 }
 
+export function computeSMA(candles: Candle[], period: number): IndicatorPoint[] {
+  if (candles.length < period || period <= 0) return [];
+  const points: IndicatorPoint[] = [];
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += candles[i].close;
+  points.push({ time: candles[period - 1].time, value: sum / period });
+  for (let i = period; i < candles.length; i++) {
+    sum += candles[i].close - candles[i - period].close;
+    points.push({ time: candles[i].time, value: sum / period });
+  }
+  return points;
+}
+
+export function computeIchimoku(candles: Candle[]): {
+  tenkan: IndicatorPoint[];
+  kijun: IndicatorPoint[];
+  senkouA: IndicatorPoint[];
+  senkouB: IndicatorPoint[];
+} {
+  const midpoint = (endIdx: number, len: number): number | null => {
+    if (endIdx < len - 1) return null;
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = endIdx - len + 1; j <= endIdx; j++) {
+      if (candles[j].high > hi) hi = candles[j].high;
+      if (candles[j].low < lo) lo = candles[j].low;
+    }
+    return (hi + lo) / 2;
+  };
+
+  const tenkan: IndicatorPoint[] = [];
+  const kijun: IndicatorPoint[] = [];
+  const senkouA: IndicatorPoint[] = [];
+  const senkouB: IndicatorPoint[] = [];
+
+  for (let i = 0; i < candles.length; i++) {
+    const t = candles[i].time;
+    const tVal = midpoint(i, 9);
+    const kVal = midpoint(i, 26);
+    const sbVal = midpoint(i, 52);
+    if (tVal !== null) tenkan.push({ time: t, value: tVal });
+    if (kVal !== null) kijun.push({ time: t, value: kVal });
+    if (tVal !== null && kVal !== null) {
+      senkouA.push({ time: t, value: (tVal + kVal) / 2 });
+    }
+    if (sbVal !== null) senkouB.push({ time: t, value: sbVal });
+  }
+
+  return { tenkan, kijun, senkouA, senkouB };
+}
+
+export function computeParabolicSAR(
+  candles: Candle[],
+  step = 0.02,
+  maxAf = 0.2
+): IndicatorPoint[] {
+  if (candles.length < 3) return [];
+  const points: IndicatorPoint[] = [];
+  let isLong = candles[1].close >= candles[0].close;
+  let af = step;
+  let ep = isLong ? Math.max(candles[0].high, candles[1].high) : Math.min(candles[0].low, candles[1].low);
+  let sar = isLong ? Math.min(candles[0].low, candles[1].low) : Math.max(candles[0].high, candles[1].high);
+
+  for (let i = 2; i < candles.length; i++) {
+    const c = candles[i];
+    const prev = candles[i - 1];
+    sar = sar + af * (ep - sar);
+
+    if (isLong) {
+      sar = Math.min(sar, prev.low, candles[i - 2].low);
+      if (c.low < sar) {
+        isLong = false;
+        sar = ep;
+        ep = c.low;
+        af = step;
+      } else if (c.high > ep) {
+        ep = c.high;
+        af = Math.min(maxAf, af + step);
+      }
+    } else {
+      sar = Math.max(sar, prev.high, candles[i - 2].high);
+      if (c.high > sar) {
+        isLong = true;
+        sar = ep;
+        ep = c.high;
+        af = step;
+      } else if (c.low < ep) {
+        ep = c.low;
+        af = Math.min(maxAf, af + step);
+      }
+    }
+    points.push({ time: c.time, value: sar });
+  }
+  return points;
+}
+
+export function computeDonchian(
+  candles: Candle[],
+  period = 20
+): {
+  upper: IndicatorPoint[];
+  middle: IndicatorPoint[];
+  lower: IndicatorPoint[];
+} {
+  const upper: IndicatorPoint[] = [];
+  const middle: IndicatorPoint[] = [];
+  const lower: IndicatorPoint[] = [];
+  if (candles.length < period || period <= 0) return { upper, middle, lower };
+
+  for (let i = period - 1; i < candles.length; i++) {
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = i - period + 1; j <= i; j++) {
+      if (candles[j].high > hi) hi = candles[j].high;
+      if (candles[j].low < lo) lo = candles[j].low;
+    }
+    const t = candles[i].time;
+    upper.push({ time: t, value: hi });
+    lower.push({ time: t, value: lo });
+    middle.push({ time: t, value: (hi + lo) / 2 });
+  }
+  return { upper, middle, lower };
+}
+
+export function computeATR(candles: Candle[], period = 14): IndicatorPoint[] {
+  if (candles.length <= period || period <= 0) return [];
+  const tr: number[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (i === 0) tr.push(c.high - c.low);
+    else {
+      const pc = candles[i - 1].close;
+      tr.push(Math.max(c.high - c.low, Math.abs(c.high - pc), Math.abs(c.low - pc)));
+    }
+  }
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += tr[i];
+  let atr = sum / period;
+  const points: IndicatorPoint[] = [{ time: candles[period - 1].time, value: atr }];
+  for (let i = period; i < candles.length; i++) {
+    atr = (atr * (period - 1) + tr[i]) / period;
+    points.push({ time: candles[i].time, value: atr });
+  }
+  return points;
+}
+
+export function computeKeltner(
+  candles: Candle[],
+  period = 20,
+  mult = 1.5
+): {
+  upper: IndicatorPoint[];
+  middle: IndicatorPoint[];
+  lower: IndicatorPoint[];
+} {
+  const ema = computeEMA(candles, period);
+  const atr = computeATR(candles, period);
+  const atrMap = new Map(atr.map((p) => [p.time, p.value]));
+  const upper: IndicatorPoint[] = [];
+  const middle: IndicatorPoint[] = [];
+  const lower: IndicatorPoint[] = [];
+  for (const pt of ema) {
+    const a = atrMap.get(pt.time);
+    if (a !== undefined) {
+      middle.push(pt);
+      upper.push({ time: pt.time, value: pt.value + mult * a });
+      lower.push({ time: pt.time, value: pt.value - mult * a });
+    }
+  }
+  return { upper, middle, lower };
+}
+
+export function computeStochastic(
+  candles: Candle[],
+  kPeriod = 14,
+  dPeriod = 3
+): { kLine: IndicatorPoint[]; dLine: IndicatorPoint[] } {
+  const kLine: IndicatorPoint[] = [];
+  const dLine: IndicatorPoint[] = [];
+  if (candles.length < kPeriod) return { kLine, dLine };
+
+  for (let i = kPeriod - 1; i < candles.length; i++) {
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = i - kPeriod + 1; j <= i; j++) {
+      if (candles[j].high > hi) hi = candles[j].high;
+      if (candles[j].low < lo) lo = candles[j].low;
+    }
+    const span = hi - lo;
+    const kVal = span > 0 ? ((candles[i].close - lo) / span) * 100 : 50;
+    kLine.push({ time: candles[i].time, value: kVal });
+  }
+
+  for (let i = dPeriod - 1; i < kLine.length; i++) {
+    let sum = 0;
+    for (let j = i - dPeriod + 1; j <= i; j++) sum += kLine[j].value;
+    dLine.push({ time: kLine[i].time, value: sum / dPeriod });
+  }
+
+  return { kLine, dLine };
+}
+
+export interface PivotLevels {
+  p: number;
+  r1: number;
+  r2: number;
+  s1: number;
+  s2: number;
+}
+
+export function computePivotPoints(candles: Candle[]): PivotLevels | null {
+  if (candles.length === 0) return null;
+  const days = new Map<number, { high: number; low: number; close: number }>();
+  for (const c of candles) {
+    const dayKey = Math.floor(c.time / 86400);
+    const existing = days.get(dayKey);
+    if (!existing) {
+      days.set(dayKey, { high: c.high, low: c.low, close: c.close });
+    } else {
+      existing.high = Math.max(existing.high, c.high);
+      existing.low = Math.min(existing.low, c.low);
+      existing.close = c.close;
+    }
+  }
+  const keys = Array.from(days.keys()).sort((a, b) => a - b);
+  const target = keys.length >= 2 ? days.get(keys[keys.length - 2]) : days.get(keys[0]);
+  if (!target) return null;
+  const p = (target.high + target.low + target.close) / 3;
+  const r1 = 2 * p - target.low;
+  const s1 = 2 * p - target.high;
+  const r2 = p + (target.high - target.low);
+  const s2 = p - (target.high - target.low);
+  return { p, r1, r2, s1, s2 };
+}
+
 export function computePreviousDayHighLow(
   candles: Candle[]
 ): { high: number; low: number } | null {

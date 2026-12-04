@@ -3,15 +3,20 @@ import {
   ArrowDown,
   ArrowUp,
   BellPlus,
+  Copy,
   Eye,
   EyeOff,
+  Lock,
   Minus,
   MoveRight,
   RotateCcw,
   Settings,
+  SlidersHorizontal,
   Trash2,
+  Unlock,
 } from 'lucide-react';
 import { formatPrice } from '../data/assets';
+import { ChartDrawing } from '../types/market';
 
 interface ChartContextMenuProps {
   x: number;
@@ -21,10 +26,17 @@ interface ChartContextMenuProps {
   symbolShortName: string;
   drawingsVisible: boolean;
   hasDrawings: boolean;
+  hitDrawing?: ChartDrawing | null;
   onAddAlertAtPrice: (price: number) => void;
   onAddHLineAtPrice: (price: number) => void;
   onAddHRayAtPrice: (price: number) => void;
   onQuickPaperOrder: (side: 'buy' | 'sell') => void;
+  onPlacePendingOrder?: (side: 'buy' | 'sell', type: 'limit' | 'stop', price: number) => void;
+  onEditDrawing?: (d: ChartDrawing) => void;
+  onCloneDrawing?: (d: ChartDrawing) => void;
+  onToggleLockDrawing?: (d: ChartDrawing) => void;
+  onToggleHideDrawing?: (d: ChartDrawing) => void;
+  onDeleteDrawing?: (id: string) => void;
   onResetView: () => void;
   onToggleDrawingsVisible: () => void;
   onClearDrawings: () => void;
@@ -40,10 +52,17 @@ export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
   symbolShortName,
   drawingsVisible,
   hasDrawings,
+  hitDrawing,
   onAddAlertAtPrice,
   onAddHLineAtPrice,
   onAddHRayAtPrice,
   onQuickPaperOrder,
+  onPlacePendingOrder,
+  onEditDrawing,
+  onCloneDrawing,
+  onToggleLockDrawing,
+  onToggleHideDrawing,
+  onDeleteDrawing,
   onResetView,
   onToggleDrawingsVisible,
   onClearDrawings,
@@ -63,8 +82,8 @@ export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
     };
   }, [onClose]);
 
-  const menuW = 264;
-  const menuH = 310;
+  const menuW = 276;
+  const menuH = hitDrawing ? 480 : 365;
   const clampedX =
     typeof window !== 'undefined'
       ? Math.max(8, Math.min(x, window.innerWidth - menuW - 12))
@@ -82,6 +101,86 @@ export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
       style={{ left: clampedX, top: clampedY, width: menuW }}
       className="fixed z-50 bg-[#1e222d] border border-[#2a2e39] rounded-md shadow-2xl py-1 text-xs text-[#d1d4dc] select-none"
     >
+      {hitDrawing && (
+        <>
+          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#93c5fd]">
+            Objeto Selecionado
+          </div>
+          {onEditDrawing && (
+            <button
+              type="button"
+              onClick={() => {
+                onEditDrawing(hitDrawing);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#2a2e39] text-left font-medium text-white"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#2962ff]" />
+              <span>Configurações...</span>
+            </button>
+          )}
+          {onCloneDrawing && (
+            <button
+              type="button"
+              onClick={() => {
+                onCloneDrawing(hitDrawing);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#2a2e39] text-left"
+            >
+              <Copy className="w-3.5 h-3.5 text-[#787b86]" />
+              <span>Clonar Desenho</span>
+            </button>
+          )}
+          {onToggleLockDrawing && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleLockDrawing(hitDrawing);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#2a2e39] text-left"
+            >
+              {hitDrawing.locked ? (
+                <Unlock className="w-3.5 h-3.5 text-[#f59e0b]" />
+              ) : (
+                <Lock className="w-3.5 h-3.5 text-[#787b86]" />
+              )}
+              <span>{hitDrawing.locked ? 'Desbloquear Posição' : 'Bloquear Posição'}</span>
+            </button>
+          )}
+          {onToggleHideDrawing && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleHideDrawing(hitDrawing);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#2a2e39] text-left"
+            >
+              <EyeOff className="w-3.5 h-3.5 text-[#787b86]" />
+              <span>Ocultar Objeto</span>
+            </button>
+          )}
+          {onDeleteDrawing && (
+            <button
+              type="button"
+              onClick={() => {
+                onDeleteDrawing(hitDrawing.id);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-[#f23645]/15 text-[#f87171] text-left"
+            >
+              <span className="flex items-center gap-2">
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Excluir Objeto</span>
+              </span>
+              <span className="text-[10px] font-mono text-[#787b86]">Del</span>
+            </button>
+          )}
+          <div className="my-1 border-t border-[#2a2e39]" />
+        </>
+      )}
       <button
         type="button"
         onClick={() => {
@@ -152,6 +251,33 @@ export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
         <ArrowDown className="w-3.5 h-3.5" />
         <span>Vender {symbolShortName} a Mercado (Paper)</span>
       </button>
+
+      {onPlacePendingOrder && (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              onPlacePendingOrder('buy', 'limit', price);
+              onClose();
+            }}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#2962ff]/15 text-[#93c5fd] text-left"
+          >
+            <ArrowUp className="w-3.5 h-3.5" />
+            <span>Comprar Limite @ {formattedPrice}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onPlacePendingOrder('sell', 'limit', price);
+              onClose();
+            }}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#f23645]/15 text-[#fca5a5] text-left"
+          >
+            <ArrowDown className="w-3.5 h-3.5" />
+            <span>Vender Limite @ {formattedPrice}</span>
+          </button>
+        </>
+      )}
 
       <div className="my-1 border-t border-[#2a2e39]" />
 
